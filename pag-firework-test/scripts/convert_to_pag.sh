@@ -115,12 +115,21 @@ probe = {
 out_path.write_text(json.dumps(probe, indent=2, ensure_ascii=False), encoding="utf-8")
 PYEOF
 
-# 1. Generate RGBA transparent PNG sequence
-echo "[1/3] Rendering RGBA transparent PNG frames from ${INPUT_JSON}..."
-python3 "${ROOT_DIR}/scripts/render_frames.py" \
-  --config "${INPUT_JSON}" \
-  --out-dir "${TMP_DIR}/frames" \
-  --summary-json "${TMP_DIR}/render_summary.json" >/dev/null
+# 1. Generate RGBA transparent PNG sequence (auto-select WebGL2 HDR+Bloom vs Pillow fallback)
+ENGINE=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("engine","pillow"))' "${INPUT_JSON}")
+if [[ "${ENGINE}" == "webgl2" ]]; then
+  echo "[1/3] Rendering HD WebGL2 HDR+Bloom transparent PNG frames from ${INPUT_JSON}..."
+  node "${ROOT_DIR}/scripts/render_webgl_frames.mjs" \
+    --config "${INPUT_JSON}" \
+    --out-dir "${TMP_DIR}/frames" \
+    --summary-json "${TMP_DIR}/render_summary.json" >/dev/null
+else
+  echo "[1/3] Rendering RGBA transparent PNG frames from ${INPUT_JSON}..."
+  python3 "${ROOT_DIR}/scripts/render_frames.py" \
+    --config "${INPUT_JSON}" \
+    --out-dir "${TMP_DIR}/frames" \
+    --summary-json "${TMP_DIR}/render_summary.json" >/dev/null
+fi
 
 # Read width, height, fps from input JSON
 read -r CFG_W CFG_H CFG_FPS < <(

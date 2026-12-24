@@ -1,798 +1,912 @@
 <!doctype html>
 <html lang="zh-CN">
+<!--
+  WebGL2 HDR+Bloom Firework Studio for Transparent PAG Export
+  Adapted from iamaddy/fireworks-playground (MIT License, see LICENSE.fireworks-playground.txt)
+  - Interactive mode: Text / Preset Shapes / Freehand Drawing -> Live WebGL2 HDR+Bloom Preview -> Export JSON
+  - Headless mode (?headless=1): Deterministic frame stepping + Pure transparent straight-RGBA export for PAG
+-->
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <title>手绘烟花模拟器 · PAG 导出</title>
-  <style>
-    :root {
-      --bg: #07090f;
-      --panel: #111522;
-      --border: #232a3e;
-      --text: #eef2ff;
-      --muted: #8b95b3;
-      --accent: #ffb84d;
-      --accent-hover: #ffc973;
-      --btn: #1a2033;
-      --btn-hover: #252e47;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      background: radial-gradient(circle at 50% 0%, #141a30 0%, var(--bg) 65%);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      padding: 18px 14px 28px;
-    }
-    header {
-      width: 100%;
-      max-width: 560px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 12px;
-    }
-    h1 {
-      margin: 0;
-      font-size: 18px;
-      font-weight: 700;
-      letter-spacing: 0.3px;
-    }
-    .subtitle {
-      font-size: 12px;
-      color: var(--muted);
-      margin-top: 2px;
-    }
-    .stage-wrap {
-      width: 100%;
-      max-width: 560px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 12px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
-    }
-    .canvas-box {
-      position: relative;
-      width: 100%;
-      aspect-ratio: 1 / 1;
-      border-radius: 12px;
-      overflow: hidden;
-      background: #04060c;
-      border: 1px solid #1c2236;
-      touch-action: none;
-    }
-    canvas {
-      width: 100%;
-      height: 100%;
-      display: block;
-      cursor: crosshair;
-    }
-    .badge {
-      position: absolute;
-      top: 10px;
-      left: 10px;
-      background: rgba(10, 14, 24, 0.78);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      color: var(--muted);
-      font-size: 12px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      pointer-events: none;
-      backdrop-filter: blur(6px);
-    }
-    .badge strong { color: var(--text); font-weight: 600; }
-    .toolbar {
-      margin-top: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .row {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .palette {
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      flex-wrap: wrap;
-    }
-    .swatch {
-      width: 26px;
-      height: 26px;
-      border-radius: 999px;
-      border: 2px solid transparent;
-      cursor: pointer;
-      padding: 0;
-      transition: transform 0.12s ease, border-color 0.12s ease;
-    }
-    .swatch:hover { transform: scale(1.1); }
-    .swatch.active {
-      border-color: #ffffff;
-      box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25);
-      transform: scale(1.1);
-    }
-    .group {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
-    button {
-      appearance: none;
-      border: 1px solid var(--border);
-      background: var(--btn);
-      color: var(--text);
-      font-size: 13px;
-      font-weight: 500;
-      padding: 7px 12px;
-      border-radius: 9px;
-      cursor: pointer;
-      transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
-    }
-    button:hover:not(:disabled) {
-      background: var(--btn-hover);
-      border-color: #384466;
-    }
-    button:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
-    }
-    button.active-pill {
-      border-color: var(--accent);
-      color: var(--accent);
-    }
-    button.primary {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #161005;
-      font-weight: 700;
-    }
-    button.primary:hover:not(:disabled) {
-      background: var(--accent-hover);
-      border-color: var(--accent-hover);
-    }
-    button.export-btn {
-      background: #1d3228;
-      border-color: #2f684e;
-      color: #9bf6c8;
-      font-weight: 600;
-    }
-    button.export-btn:hover:not(:disabled) {
-      background: #244033;
-      border-color: #418f6b;
-    }
-    .progress-bar {
-      width: 100%;
-      height: 4px;
-      background: #181e30;
-      border-radius: 999px;
-      overflow: hidden;
-      display: none;
-    }
-    .progress-bar.visible { display: block; }
-    .progress-fill {
-      height: 100%;
-      width: 0%;
-      background: linear-gradient(90deg, #ff7eb3, #ffd746, #46e1ff);
-      transition: width 0.04s linear;
-    }
-    .toast {
-      margin-top: 10px;
-      min-height: 18px;
-      font-size: 12px;
-      color: var(--muted);
-      text-align: center;
-    }
-    .toast.ok { color: #8af0bd; }
-    .toast.warn { color: #ffbe76; }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>直播间高清烟花制作器 · WebGL2 -> 透明 PAG</title>
+<style>
+:root {
+  --night: #060812;
+  --sheet: rgba(11, 13, 24, 0.84);
+  --sheet-edge: rgba(255, 210, 130, 0.2);
+  --ink: #f4efe4;
+  --mute: #9d99ad;
+  --gold: #ffc85f;
+  --gold-soft: rgba(255, 200, 95, 0.16);
+  --chip: rgba(255, 255, 255, 0.07);
+  --body: "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--night);
+  color: var(--ink);
+  font: 14px/1.4 var(--body);
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+body.headless { background: transparent !important; }
+body.headless .ui-chrome { display: none !important; }
+body.headless #sky { position: fixed; left: 0; top: 0; width: auto; height: auto; }
+body.headless #ink { display: none !important; }
+
+#sky, #ink { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+#ink { pointer-events: none; }
+[hidden] { display: none !important; }
+
+.top {
+  position: fixed; inset: 0 0 auto 0; z-index: 3; pointer-events: none;
+  padding: 14px 16px 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.brand { display: flex; align-items: baseline; gap: 10px; }
+.brand h1 {
+  margin: 0; font-weight: 700; font-size: 20px; letter-spacing: 0.04em;
+  text-shadow: 0 0 18px rgba(255, 190, 90, 0.4);
+}
+.count { font-family: var(--mono); font-size: 11px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.top .actions { pointer-events: auto; display: flex; gap: 8px; }
+
+.btn {
+  font: 600 13px/1 var(--body); color: var(--ink); background: var(--chip);
+  border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 999px;
+  padding: 9px 14px; cursor: pointer; transition: border-color .15s, background .15s;
+}
+.btn:hover { border-color: rgba(255, 210, 130, 0.5); }
+.btn.go { background: var(--gold); color: #1a1206; border-color: var(--gold); padding: 10px 18px; }
+.btn.export { background: rgba(45, 212, 145, 0.16); color: #7ef7c4; border-color: rgba(74, 222, 160, 0.45); }
+
+.sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 3;
+  padding: 0 12px calc(env(safe-area-inset-bottom, 0px) + 12px);
+  pointer-events: none;
+}
+.card {
+  pointer-events: auto; max-width: 560px; margin: 0 auto;
+  background: var(--sheet); border: 1px solid var(--sheet-edge);
+  border-radius: 20px; padding: 12px 14px 14px;
+  backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  display: grid; gap: 11px;
+}
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.tabs { display: flex; gap: 4px; background: rgba(255,255,255,0.06); border-radius: 12px; padding: 3px; flex: 1; }
+.tab {
+  flex: 1; font: 700 14px/1 var(--body); color: var(--mute);
+  background: none; border: 0; border-radius: 9px; padding: 9px 0; cursor: pointer;
+}
+.tab[aria-selected="true"] { background: var(--gold-soft); color: var(--gold); }
+.field { flex: 1; min-width: 0; display: flex; gap: 8px; }
+input[type=text] {
+  flex: 1; min-width: 0; font: 700 16px/1 var(--body); color: var(--ink);
+  background: rgba(0,0,0,0.38); border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 12px; padding: 10px 12px;
+}
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip {
+  font: 500 13px/1 var(--body); color: var(--ink); background: var(--chip);
+  border: 1px solid rgba(255,255,255,0.12); border-radius: 999px;
+  padding: 7px 11px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+}
+.chip .sw { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 8px currentColor; }
+.chip .el { font-family: var(--mono); font-size: 11px; color: var(--mute); }
+.chip[aria-pressed="true"] { border-color: var(--gold); background: var(--gold-soft); color: var(--gold); }
+.hint { font-size: 12px; color: var(--mute); }
+.label { font-size: 11px; letter-spacing: 0.08em; color: var(--mute); white-space: nowrap; }
+.spacer { flex: 1; }
+.toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--mute); cursor: pointer; user-select: none; }
+.toggle input { accent-color: var(--gold); width: 15px; height: 15px; }
+.toast { font-size: 12px; color: #8af0bd; min-height: 16px; }
+.nogl { position: fixed; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; color: var(--mute); }
+</style>
 </head>
 <body>
-  <header>
-    <div>
-      <h1>手绘烟花模拟器</h1>
-      <div class="subtitle">在圆框内绘制图形 -> 发射播放 -> 导出 JSON 转透明底 .pag</div>
-    </div>
-    <div class="group">
-      <button id="btnPresetHeart" type="button" title="绘制示例爱心">♥ 爱心</button>
-      <button id="btnPresetStar" type="button" title="绘制示例五角星">★ 星形</button>
-    </div>
-  </header>
 
-  <main class="stage-wrap">
-    <div class="canvas-box">
-      <canvas id="stage"></canvas>
-      <div id="statusBadge" class="badge"><strong>绘制模式</strong> · 0 个粒子</div>
-    </div>
+<canvas id="sky" aria-label="WebGL2 烟花画布"></canvas>
+<canvas id="ink" aria-hidden="true"></canvas>
 
-    <div id="progressBar" class="progress-bar"><div id="progressFill" class="progress-fill"></div></div>
+<header class="top ui-chrome">
+  <div class="brand">
+    <h1>直播间高清烟花</h1>
+    <span class="count" id="count">粒子 0</span>
+  </div>
+  <div class="actions">
+    <button class="btn export" id="btnExport" type="button">⬇ 导出 JSON</button>
+  </div>
+</header>
 
-    <div class="toolbar">
-      <div id="drawControls" class="row">
-        <div id="palette" class="palette" aria-label="烟花颜色"></div>
-        <div class="group" aria-label="画笔粗细">
-          <button class="size-btn" data-size="0.75" type="button">细</button>
-          <button class="size-btn active-pill" data-size="1.0" type="button">中</button>
-          <button class="size-btn" data-size="1.35" type="button">粗</button>
-        </div>
+<div class="sheet ui-chrome" id="sheet">
+  <div class="card" id="card">
+    <div class="row">
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" id="tab-text" aria-selected="true" data-pane="p-text">写字</button>
+        <button class="tab" role="tab" id="tab-shape" aria-selected="false" data-pane="p-shape">图案</button>
+        <button class="tab" role="tab" id="tab-draw" aria-selected="false" data-pane="p-draw">手绘</button>
       </div>
+      <button class="btn go" id="btnPlay" type="button">▶ 发射播放</button>
+    </div>
 
+    <div class="pane" id="p-text">
+      <form class="field" id="textForm">
+        <input type="text" id="txt" maxlength="8" value="新年快乐" placeholder="输入 1~8 个字，如 新年快乐" autocomplete="off">
+      </form>
+    </div>
+
+    <div class="pane" id="p-shape" hidden>
+      <div class="chips" id="shapes">
+        <button class="chip" data-shape="heart" aria-pressed="true" type="button">♥ 爱心</button>
+        <button class="chip" data-shape="star" aria-pressed="false" type="button">★ 星星</button>
+        <button class="chip" data-shape="smile" aria-pressed="false" type="button">☺ 笑脸</button>
+        <button class="chip" data-shape="ring" aria-pressed="false" type="button">◎ 光环</button>
+        <button class="chip" data-shape="drop" aria-pressed="false" type="button">💧 水滴</button>
+        <button class="chip" data-shape="fish" aria-pressed="false" type="button">🐟 小鱼</button>
+        <button class="chip" data-shape="wave" aria-pressed="false" type="button">〰 波浪</button>
+      </div>
+    </div>
+
+    <div class="pane" id="p-draw" hidden>
       <div class="row">
-        <div class="group">
-          <button id="btnUndo" type="button">撤销</button>
-          <button id="btnClear" type="button">清空</button>
-        </div>
-        <div class="group">
-          <button id="btnPlay" class="primary" type="button">▶ 发射播放</button>
-          <button id="btnEdit" type="button" style="display:none;">✎ 返回绘制</button>
-          <button id="btnExport" class="export-btn" type="button">⬇ 导出 JSON</button>
-        </div>
+        <span class="hint">在上方夜空自由绘制，画完后点「发射播放」或停笔 0.7 秒自动试放。</span>
+        <span class="spacer"></span>
+        <button class="btn" id="btnClearDraw" type="button">清空手绘</button>
       </div>
     </div>
 
-    <div id="toast" class="toast">提示：画完后点击「发射播放」预览夜空绽放效果，再点击「导出 JSON」即可转 PAG。</div>
-  </main>
+    <div class="row">
+      <span class="label">焰色</span>
+      <div class="chips" id="colors">
+        <button class="chip" data-col="mix" aria-pressed="true" type="button">随机</button>
+        <button class="chip" data-col="Sr" aria-pressed="false" type="button"><i class="sw" style="color:#ff4a3d;background:#ff4a3d"></i>红<span class="el">Sr</span></button>
+        <button class="chip" data-col="Ba" aria-pressed="false" type="button"><i class="sw" style="color:#7dff6a;background:#7dff6a"></i>绿<span class="el">Ba</span></button>
+        <button class="chip" data-col="Cu" aria-pressed="false" type="button"><i class="sw" style="color:#6c9bff;background:#6c9bff"></i>蓝<span class="el">Cu</span></button>
+        <button class="chip" data-col="Na" aria-pressed="false" type="button"><i class="sw" style="color:#ffbf55;background:#ffbf55"></i>金<span class="el">Na</span></button>
+        <button class="chip" data-col="SrCu" aria-pressed="false" type="button"><i class="sw" style="color:#c46bff;background:#c46bff"></i>紫<span class="el">Sr+Cu</span></button>
+      </div>
+    </div>
 
-  <script>
-    (() => {
-      const COLORS = [
-        "#FFD746", // Warm Gold
-        "#FF5F91", // Sakura Pink
-        "#46E1FF", // Cyan Spark
-        "#FF8232", // Tangerine
-        "#AF78FF", // Lavender Violet
-        "#78FFAF", // Mint Glow
-        "#FF4757", // Ruby Red
-        "#FFFFFF", // Starlight White
-      ];
+    <div class="row">
+      <label class="toggle"><input type="checkbox" id="chkCompanion" checked> 直播间陪衬礼花（两侧双发+垂柳）</label>
+      <span class="spacer"></span>
+      <span class="hint">导出规格：720×1280 @ 30fps · 5秒透明底</span>
+    </div>
 
-      const CONFIG = {
-        width: 720,
-        height: 720,
-        fps: 30,
-        frames: 90,
-        seed: 42,
-        launch: {
-          start_x: 0.5,
-          start_y: 0.90,
-          burst_x: 0.5,
-          burst_y: 0.42,
-          burst_frame: 16,
-        },
-        physics: {
-          spread: 0.36,
-          drag: 0.935,
-          gravity: 0.14,
-          life: 72,
-          trail_steps: 4,
-        },
-      };
+    <div class="toast" id="toast">已开启 WebGL2 HDR + 多级 Bloom 泛光 + 物理拖尾 + 二次爆炸层次。</div>
+  </div>
+</div>
 
-      const canvas = document.getElementById("stage");
-      const ctx = canvas.getContext("2d");
-      const paletteEl = document.getElementById("palette");
-      const statusBadge = document.getElementById("statusBadge");
-      const toastEl = document.getElementById("toast");
-      const progressBar = document.getElementById("progressBar");
-      const progressFill = document.getElementById("progressFill");
-      const btnUndo = document.getElementById("btnUndo");
-      const btnClear = document.getElementById("btnClear");
-      const btnPlay = document.getElementById("btnPlay");
-      const btnEdit = document.getElementById("btnEdit");
-      const btnExport = document.getElementById("btnExport");
-      const drawControls = document.getElementById("drawControls");
+<script>
+(() => {
+'use strict';
 
-      let currentColor = COLORS[0];
-      let currentSize = 1.0;
-      let strokes = []; // Array of { color, size, pts: [{x, y}] } where x,y in [-1, 1]
-      let drawing = false;
-      let activeStroke = null;
-      let mode = "draw"; // "draw" | "play"
-      let rafId = null;
-      let playStartTime = 0;
-      let playParticles = [];
+const URL_PARAMS = new URLSearchParams(location.search);
+const IS_HEADLESS = URL_PARAMS.get('headless') === '1';
+if (IS_HEADLESS) document.body.classList.add('headless');
 
-      // Deterministic PRNG (Mulberry32) matching render_frames.py seed behavior
-      function mulberry32(seed) {
-        let a = seed >>> 0;
-        return function () {
-          a |= 0;
-          a = (a + 0x6d2b79f5) | 0;
-          let t = Math.imul(a ^ (a >>> 15), 1 | a);
-          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-        };
+// Deterministic PRNG for reproducible WebGL2 export
+let randFn = () => Math.random();
+function setSeed(seed) {
+  let a = (seed >>> 0) || 42;
+  randFn = () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rnd = (a, b) => a + randFn() * (b - a);
+
+// 6 core visual effects ON; env=0 in headless transparent export
+const T = { phys: 1, trail: 1, hdr: 1, bloom: 1, color: 1, sub: 1, env: IS_HEADLESS ? 0 : 1 };
+const ELEM = {
+  Sr: [1.0, 0.14, 0.08],
+  Ba: [0.28, 1.0, 0.22],
+  Cu: [0.18, 0.44, 1.0],
+  Na: [1.0, 0.65, 0.18],
+  Mg: [0.95, 0.96, 1.0],
+  Ca: [1.0, 0.42, 0.08],
+  SrCu: [0.78, 0.24, 1.0],
+};
+const MIXABLE = ['Sr', 'Ba', 'Cu', 'Na', 'SrCu', 'Ca'];
+
+// ------------------------------------------------------------------ WebGL2
+const sky = document.getElementById('sky');
+const gl = sky.getContext('webgl2', {
+  antialias: false,
+  alpha: IS_HEADLESS,
+  premultipliedAlpha: false,
+  preserveDrawingBuffer: IS_HEADLESS,
+});
+if (!gl) {
+  document.body.insertAdjacentHTML('beforeend', '<div class="nogl">当前浏览器不支持 WebGL2。</div>');
+  return;
+}
+const floatOK = !!gl.getExtension('EXT_color_buffer_float');
+gl.getExtension('EXT_float_blend');
+const ENC = floatOK ? 1.0 : 1 / 10;
+
+function sh(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function prog(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) {
+    const nm = gl.getActiveUniform(p, i).name.replace(/\[0\]$/, '');
+    u[nm] = gl.getUniformLocation(p, nm);
+  }
+  return { p, u };
+}
+
+const SAMPLES = 10; // High-resolution ribbon trail samples per spark
+const PVS = `#version 300 es
+precision highp float;
+layout(location=0) in vec4 a0; // ox oy vx vy (target for rocket)
+layout(location=1) in vec4 a1; // t0 life k g
+layout(location=2) in vec4 a2; // r g b trailMul
+layout(location=3) in vec4 a3; // seed strobe size mode
+uniform float uTime, uPhys, uTrail, uHDR, uColor, uPx, uWorldW, uEnc;
+out vec3 vCol; out float vSq;
+float h1(float n){ return fract(sin(n) * 43758.5453); }
+vec2 posAt(float tau){
+  vec2 o = a0.xy, v = a0.zw; float k = a1.z, g = a1.w * 90.0, life = a1.y;
+  if (a3.w > 0.5 && a3.w < 1.5) {
+    float u = clamp(tau / life, 0., 1.); float e = 1. - (1. - u) * (1. - u);
+    return mix(o, v, e) + vec2(sin(tau * 26. + a3.x * 9.) * 1.3, 0.);
+  }
+  if (a3.w > 1.5) return o;
+  if (uPhys > 0.5) { float e = exp(-k * tau); float f = (1. - e) / k; return o + v * f + vec2(0., g) * (tau - f) / k; }
+  return o + v / k * (tau / life);
+}
+void cull(){ gl_Position = vec4(2., 2., 0., 1.); gl_PointSize = 0.; vCol = vec3(0.); vSq = 0.; }
+void main(){
+  int j = gl_VertexID;
+  float life = a1.y, age0 = uTime - a1.x;
+  if (age0 < 0. || age0 > life) { cull(); return; }
+  bool flash = a3.w > 1.5;
+  if (j > 0 && (uTrail < 0.5 || a2.w <= 0. || flash)) { cull(); return; }
+  float tau = max(age0 - float(j) * 0.022 * a2.w, 0.0);
+  if (j > 0 && age0 - float(j) * 0.022 * a2.w < 0.) { cull(); return; }
+  vec2 p = posAt(tau);
+  float u0 = age0 / life;
+  vec3 base = a2.rgb, c; float I;
+  if (flash) {
+    I = 8.5 * exp(-age0 / 0.045) + 0.55 * exp(-age0 / 0.18);
+    c = mix(vec3(1.), base, 0.35);
+  } else {
+    float hot = 1. - smoothstep(0., 0.17, u0);
+    vec3 ember = vec3(1.0, 0.32, 0.08) * 0.55;
+    c = mix(base, ember, smoothstep(0.55, 0.97, u0));
+    c = mix(c, vec3(1., 0.95, 0.86) * 1.55, hot);
+    I = (1.15 + 3.2 * hot) * (1. - smoothstep(0.78, 1.0, u0));
+    float fl = h1(a3.x * 91.7 + floor(uTime * 18.));
+    if (u0 > 0.5 && fl < 0.35) I *= 0.25;
+    if (a3.y > 0.5 && u0 > 0.22) {
+      float s = h1(a3.x * 13.1 + floor(uTime * 15.));
+      I *= s < 0.55 ? 0.04 : 3.2;
+      c = mix(c, vec3(1.), 0.7);
+    }
+    if (a3.w > 0.5) { I = 1.6 * (1. - 0.3 * u0); c = base; }
+  }
+  float fade = j == 0 ? 1.0 : 0.62 * pow(1. - float(j) / float(${SAMPLES}), 1.45);
+  I *= fade * (uHDR > 0.5 ? 2.15 : 0.85);
+  float sz = a3.z * uPx * (j == 0 ? 1.15 : 0.85);
+  if (flash) sz = a3.z * uPx * (1.0 + age0 * 1.2);
+  vSq = 0.;
+  gl_PointSize = clamp(sz, 1.6, 256.);
+  vCol = c * I * uEnc;
+  gl_Position = vec4(p.x / uWorldW * 2. - 1., 1. - p.y / 1000. * 2., 0., 1.);
+}`;
+
+const PFS = `#version 300 es
+precision mediump float;
+in vec3 vCol; in float vSq; out vec4 o;
+void main(){
+  vec2 q = gl_PointCoord * 2. - 1.; float r2 = dot(q, q);
+  float a = exp(-r2 * 3.4) * step(r2, 1.);
+  o = vec4(vCol * a, 1.);
+}`;
+
+const FSV = `#version 300 es
+out vec2 vUv;
+void main(){
+  vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  vUv = p;
+  gl_Position = vec4(p * 2. - 1., 0., 1.);
+}`;
+
+const DOWN = `#version 300 es
+precision mediump float; in vec2 vUv; uniform sampler2D uT; uniform vec2 uTex; out vec4 o;
+void main(){
+  vec3 s = texture(uT, vUv + uTex * vec2(-1,-1)).rgb + texture(uT, vUv + uTex * vec2(1,-1)).rgb
+         + texture(uT, vUv + uTex * vec2(-1,1)).rgb  + texture(uT, vUv + uTex * vec2(1,1)).rgb;
+  o = vec4(s * 0.25, 1.);
+}`;
+
+const UP = `#version 300 es
+precision mediump float; in vec2 vUv; uniform sampler2D uT; uniform vec2 uTex; out vec4 o;
+void main(){
+  vec3 s = texture(uT, vUv).rgb * 4.;
+  s += (texture(uT, vUv + uTex * vec2(1,0)).rgb + texture(uT, vUv - uTex * vec2(1,0)).rgb
+      + texture(uT, vUv + uTex * vec2(0,1)).rgb + texture(uT, vUv - uTex * vec2(0,1)).rgb) * 2.;
+  s += texture(uT, vUv + uTex).rgb + texture(uT, vUv - uTex).rgb
+     + texture(uT, vUv + uTex * vec2(1,-1)).rgb + texture(uT, vUv + uTex * vec2(-1,1)).rgb;
+  o = vec4(s / 16., 1.);
+}`;
+
+const COMP = `#version 300 es
+precision highp float;
+in vec2 vUv; out vec4 o;
+uniform sampler2D uScene, uBloom;
+uniform float uBloomOn, uEnv, uHDR, uEnc, uTransparent, uWorldW;
+vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0., 1.); }
+void main(){
+  vec2 uv = vUv;
+  vec3 scene = texture(uScene, uv).rgb / uEnc;
+  if (uHDR < 0.5) scene = min(scene, vec3(1.));
+  vec3 col = scene;
+  if (uBloomOn > 0.5) col += texture(uBloom, uv).rgb / uEnc * 0.28;
+  if (uEnv > 0.5 && uTransparent < 0.5) {
+    float hy = clamp(1.0 - uv.y, 0., 1.);
+    col += mix(vec3(0.003, 0.004, 0.014), vec3(0.018, 0.022, 0.045), hy * hy);
+  }
+  col = aces(col);
+  vec3 srgb = pow(col, vec3(1. / 2.2));
+  if (uTransparent > 0.5) {
+    // Convert additive HDR+Bloom glow into clean straight (unpremultiplied) RGBA
+    // so compositing over black matches original HDR look and over light/video backdrops has zero dark fringe.
+    float peak = max(srgb.r, max(srgb.g, srgb.b));
+    // Soft threshold kills sub-1/255 bloom noise so empty sky is exact alpha=0
+    float a = smoothstep(0.008, 0.035, peak) * pow(clamp(peak, 0.0, 1.0), 0.85);
+    vec3 straight = a > 0.003 ? clamp(srgb / a, 0.0, 1.0) : vec3(0.0);
+    o = vec4(straight, clamp(a, 0.0, 1.0));
+  } else {
+    o = vec4(srgb, 1.0);
+  }
+}`;
+
+const P = prog(PVS, PFS), PD = prog(FSV, DOWN), PU = prog(FSV, UP), PC = prog(FSV, COMP);
+
+// Particle ring buffer
+const MAX = 60000, STRIDE = 16;
+const data = new Float32Array(MAX * STRIDE);
+const vbo = gl.createBuffer();
+const vao = gl.createVertexArray();
+gl.bindVertexArray(vao);
+gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+gl.bufferData(gl.ARRAY_BUFFER, data.byteLength, gl.DYNAMIC_DRAW);
+for (let i = 0; i < 4; i++) {
+  gl.enableVertexAttribArray(i);
+  gl.vertexAttribPointer(i, 4, gl.FLOAT, false, STRIDE * 4, i * 16);
+  gl.vertexAttribDivisor(i, 1);
+}
+gl.bindVertexArray(null);
+const emptyVAO = gl.createVertexArray();
+
+let head = 0, used = 0, dirtyLo = MAX, dirtyHi = 0;
+let live = [];
+let events = [];
+
+let W = 720, H = 1280, worldW = 562.5, px = 1.28, skyTop = 100, skyBottom = 780;
+let fbo = null, levels = [];
+
+function tex(w, h) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  if (floatOK) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  return { t, f, w, h };
+}
+function free(x) { if (x) { gl.deleteTexture(x.t); gl.deleteFramebuffer(x.f); } }
+
+function setupViewport(targetW, targetH) {
+  W = Math.max(2, Math.round(targetW));
+  H = Math.max(2, Math.round(targetH));
+  sky.width = W; sky.height = H;
+  if (IS_HEADLESS) {
+    sky.style.width = W + 'px';
+    sky.style.height = H + 'px';
+  }
+  worldW = 1000 * W / H;
+  px = H / 1000;
+  free(fbo); levels.forEach(free); levels = [];
+  fbo = tex(W, H);
+  let w = W, h = H;
+  for (let i = 0; i < 6; i++) {
+    w = Math.max(1, w >> 1); h = Math.max(1, h >> 1);
+    levels.push(tex(w, h));
+  }
+  if (!IS_HEADLESS) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+    ink.width = Math.round(innerWidth * dpr);
+    ink.height = Math.round(innerHeight * dpr);
+    const topEl = document.querySelector('.top');
+    const cardEl = document.getElementById('card');
+    skyTop = (topEl ? topEl.getBoundingClientRect().bottom : 60) / innerHeight * 1000 + 20;
+    skyBottom = Math.min((cardEl ? cardEl.getBoundingClientRect().top : innerHeight * 0.75) / innerHeight * 1000 - 15, 920);
+  } else {
+    skyTop = 100;
+    skyBottom = 800;
+  }
+}
+
+function resetSimulation() {
+  data.fill(0);
+  head = 0; used = 0; dirtyLo = 0; dirtyHi = MAX;
+  live = []; events = []; now = 0;
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+  dirtyLo = MAX; dirtyHi = 0;
+}
+
+// ------------------------------------------------------------------ Particle Emitters
+let now = 0;
+function push(ox, oy, vx, vy, t0, life, k, g, c, trail, seed, strobe, size, mode) {
+  const i = head * STRIDE;
+  data[i] = ox; data[i + 1] = oy; data[i + 2] = vx; data[i + 3] = vy;
+  data[i + 4] = t0; data[i + 5] = life; data[i + 6] = k; data[i + 7] = g;
+  data[i + 8] = c[0]; data[i + 9] = c[1]; data[i + 10] = c[2]; data[i + 11] = trail;
+  data[i + 12] = seed; data[i + 13] = strobe; data[i + 14] = size; data[i + 15] = mode;
+  dirtyLo = Math.min(dirtyLo, head); dirtyHi = Math.max(dirtyHi, head + 1);
+  head++; if (head >= MAX) head = 0;
+  used = Math.min(MAX, used + 1);
+}
+function posAt(o, v, k, g, tau) {
+  const e = Math.exp(-k * tau), f = (1 - e) / k;
+  return [o[0] + v[0] * f, o[1] + v[1] * f + g * 90 * (tau - f) / k];
+}
+function sphere() {
+  const z = rnd(-1, 1), a = rnd(0, Math.PI * 2), r = Math.sqrt(1 - z * z);
+  return [r * Math.cos(a), r * Math.sin(a)];
+}
+function at(t, fn) { events.push([t, fn]); }
+
+function palette(sel) {
+  if (sel && sel !== 'mix' && ELEM[sel]) return [ELEM[sel], ELEM[sel]];
+  const a = MIXABLE[Math.floor(randFn() * MIXABLE.length)];
+  let b = MIXABLE[Math.floor(randFn() * MIXABLE.length)];
+  if (randFn() < 0.45) b = a;
+  return [ELEM[a], ELEM[b]];
+}
+
+function launch(x, y, spec, forcedDur = null) {
+  const T0 = now, dur = forcedDur != null ? forcedDur : rnd(0.85, 1.15);
+  const sx = x + rnd(-20, 20), sy = 965;
+  push(sx, sy, x, y, T0, dur, 0, 0, [1.0, 0.65, 0.32], 1.7, randFn() * 100, 0, 2.2, 1);
+  for (let i = 0; i < 24; i++) {
+    const u = i / 24, e = 1 - (1 - u) * (1 - u);
+    push(sx + (x - sx) * e, sy + (y - sy) * e, rnd(-28, 28), rnd(10, 55), T0 + dur * u, rnd(0.35, 0.7), 3, 1, [1.0, 0.48, 0.14], 0.65, randFn() * 100, 0, 1.2, 0);
+  }
+  live.push([T0 + dur, 25]);
+  at(T0 + dur, () => burst(x, y, spec));
+}
+
+function burst(x, y, spec) {
+  const t0 = now, S = spec.scale || 1;
+  const [c1, c2] = spec.cols || palette(colSel);
+  const kind = spec.kind;
+  let n = 0, R = 175 * S;
+  const add = (o, v, life, k, g, c, trail, size, strobe = 0) => {
+    push(o[0], o[1], v[0], v[1], t0, life, k, g, c, trail, randFn() * 1000, strobe, size, 0);
+    n++;
+  };
+  if (kind === 'shape') {
+    const k = 3.0, pts = spec.pts;
+    R = spec.R || 160;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const c = (randFn() < 0.5) ? c1 : c2;
+      add([x, y], [p[0] * k * rnd(0.985, 1.015), p[1] * k * rnd(0.985, 1.015)], rnd(3.2, 3.8), k, 0.11, c, 0.55, 2.35);
+    }
+  } else if (kind === 'peony' || kind === 'chrys' || kind === 'double') {
+    const cnt = kind === 'double' ? 180 : 280;
+    const k = 2.4, tr = kind === 'chrys' ? 2.4 : 1.1;
+    for (let i = 0; i < cnt; i++) {
+      const d = sphere(), s = R * k * rnd(0.94, 1.06);
+      add([x, y], [d[0] * s, d[1] * s], rnd(2.4, 3.0), k, 1.0, kind === 'chrys' ? (i % 3 ? c1 : ELEM.Na) : (i % 2 ? c1 : c2), tr, 2.1);
+    }
+    if (kind === 'double') {
+      for (let i = 0; i < 120; i++) {
+        const d = sphere(), s = R * 0.5 * k * rnd(0.95, 1.05);
+        add([x, y], [d[0] * s, d[1] * s], rnd(2.1, 2.5), k, 1.0, c2 === c1 ? ELEM.Mg : c2, 1.0, 1.9);
       }
+    }
+  } else if (kind === 'willow') {
+    const k = 3.4;
+    for (let i = 0; i < 200; i++) {
+      const d = sphere(), s = R * 0.95 * k * rnd(0.92, 1.05);
+      add([x, y], [d[0] * s, d[1] * s], rnd(3.8, 4.6), k, 1.65, i % 4 ? ELEM.Na : ELEM.Ca, 3.2, 1.75);
+    }
+  } else if (kind === 'strobe') {
+    const k = 2.6;
+    for (let i = 0; i < 150; i++) {
+      const d = sphere(), s = R * 0.85 * k * rnd(0.9, 1.08);
+      add([x, y], [d[0] * s, d[1] * s], rnd(2.8, 3.5), k, 1.0, ELEM.Mg, 0.5, 2.1, 1);
+    }
+  } else if (kind === 'crossette') {
+    const k = 2.4, lifeP = 0.92;
+    for (let i = 0; i < 42; i++) {
+      const d = sphere(), s = R * 0.75 * k * rnd(0.95, 1.05), v = [d[0] * s, d[1] * s];
+      add([x, y], v, lifeP, k, 1, c1, 1.3, 2.0);
+      const e = posAt([x, y], v, k, 1, lifeP), a0 = rnd(0, Math.PI * 2);
+      for (let m = 0; m < 4; m++) {
+        const a = a0 + m * Math.PI / 2, kc = 2.6, sc = 55 * S * kc;
+        push(e[0], e[1], Math.cos(a) * sc, Math.sin(a) * sc, t0 + lifeP, rnd(1.1, 1.4), kc, 1, c2 === c1 ? ELEM.Na : c2, 1.0, randFn() * 1000, 0, 1.7, 0);
+        n++;
+      }
+    }
+  }
+  // Core burst flash
+  push(x, y, 0, 0, t0, 0.35, 0, 0, c1, 0, 0, 0, R * 0.28, 2);
+  n++;
+  live.push([t0 + 5.0, n]);
+}
 
-      // Build color palette buttons
-      COLORS.forEach((hex, idx) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "swatch" + (idx === 0 ? " active" : "");
-        btn.style.background = hex;
-        btn.title = hex;
-        btn.addEventListener("click", () => {
-          currentColor = hex;
-          paletteEl.querySelectorAll(".swatch").forEach((el) => el.classList.remove("active"));
-          btn.classList.add("active");
-        });
-        paletteEl.appendChild(btn);
+// ------------------------------------------------------------------ Shapes & Text
+function resample(curve, sp) {
+  if (!curve.length) return [];
+  const out = [curve[0]]; let carry = 0;
+  for (let i = 1; i < curve.length; i++) {
+    const a = curve[i - 1], b = curve[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (L < 1e-6) continue;
+    let d = sp - carry;
+    while (d <= L) { out.push([a[0] + (b[0] - a[0]) * d / L, a[1] + (b[1] - a[1]) * d / L]); d += sp; }
+    carry = L - (d - sp);
+  }
+  return out;
+}
+function param(fn, n = 600) { const c = []; for (let i = 0; i <= n; i++) c.push(fn(i / n * Math.PI * 2)); return c; }
+function circle(cx, cy, r, a0 = 0, a1 = Math.PI * 2) {
+  const c = []; for (let i = 0; i <= 200; i++) { const a = a0 + (a1 - a0) * i / 200; c.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); }
+  return c;
+}
+const SHAPES = {
+  heart: () => [param(t => [Math.pow(Math.sin(t), 3), -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) / 16])],
+  star: () => { const c = []; for (let i = 0; i <= 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 0.42 : 1; c.push([r * Math.cos(a), r * Math.sin(a)]); } return [c]; },
+  smile: () => [circle(0, 0, 1), circle(-0.36, -0.28, 0.1), circle(0.36, -0.28, 0.1), circle(0, 0.05, 0.55, 0.2, Math.PI - 0.2)],
+  ring: () => [circle(0, 0, 1), circle(0, 0, 0.7)],
+  drop: () => [param(t => [0.95 * Math.sin(t) * Math.sin(t / 2), -Math.cos(t)])],
+  fish: () => [param(t => [Math.cos(t) - Math.sin(t) ** 2 / Math.SQRT2 + 0.15, Math.cos(t) * Math.sin(t) * 0.95]), circle(0.7, -0.12, 0.04)],
+  wave: () => [0, 1, 2].map(r => { const c = []; for (let i = 0; i <= 300; i++) { const x = -1 + 2 * i / 300; c.push([x, 0.16 * Math.sin(x * Math.PI * 2) + (r - 1) * 0.36]); } return c; }),
+};
+function shapeSpec(strokesList, size) {
+  let pts = [];
+  strokesList.forEach(s => { pts = pts.concat(resample(s.map(p => [p[0] * size, p[1] * size]), 8.5)); });
+  return { kind: 'shape', pts, R: size };
+}
+
+function textSpecSync(str) {
+  const cw = 1600, ch = 320, c = document.createElement('canvas'); c.width = cw; c.height = ch;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.font = '900 190px "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", "WenQuanYi Zen Hei", "Microsoft YaHei", sans-serif';
+  x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#fff';
+  x.fillText(str, cw / 2, ch / 2);
+  const d = x.getImageData(0, 0, cw, ch).data;
+  let x0 = cw, x1 = 0, y0 = ch, y1 = 0, area = 0;
+  for (let j = 0; j < ch; j += 2) for (let i = 0; i < cw; i += 2) {
+    if (d[(j * cw + i) * 4 + 3] > 128) { area++; if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j; }
+  }
+  if (!area) return null;
+  const step = Math.max(3, Math.sqrt(area * 4 / 680));
+  const w = x1 - x0, h = y1 - y0, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const s = Math.min(worldW * 0.86 / w, 220 / h);
+  const pts = [];
+  for (let j = y0; j <= y1; j += step) for (let i = x0; i <= x1; i += step) {
+    const jx = i + rnd(-0.9, 0.9), jy = j + rnd(-0.9, 0.9), ix = Math.round(jx), iy = Math.round(jy);
+    if (ix >= 0 && iy >= 0 && ix < cw && iy < ch && d[(iy * cw + ix) * 4 + 3] > 128) {
+      pts.push([(jx - cx) * s, (jy - cy) * s]);
+    }
+  }
+  return { kind: 'shape', pts, R: Math.max(w * s, h * s) / 2 };
+}
+
+// ------------------------------------------------------------------ Render Pipeline
+function upload() {
+  if (dirtyHi <= dirtyLo) return;
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferSubData(gl.ARRAY_BUFFER, dirtyLo * STRIDE * 4, data, dirtyLo * STRIDE, (dirtyHi - dirtyLo) * STRIDE);
+  dirtyLo = MAX; dirtyHi = 0;
+}
+function fs(pr, target, srcTex, texel) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.f : null);
+  gl.viewport(0, 0, target ? target.w : W, target ? target.h : H);
+  gl.useProgram(pr.p);
+  if (srcTex) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, srcTex); gl.uniform1i(pr.u.uT, 0); }
+  if (texel) gl.uniform2f(pr.u.uTex, texel[0], texel[1]);
+  gl.bindVertexArray(emptyVAO); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+function render() {
+  // 1. Additive HDR particle pass
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo.f); gl.viewport(0, 0, W, H);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.useProgram(P.p);
+  gl.uniform1f(P.u.uTime, now); gl.uniform1f(P.u.uPhys, T.phys); gl.uniform1f(P.u.uTrail, T.trail);
+  gl.uniform1f(P.u.uHDR, T.hdr); gl.uniform1f(P.u.uColor, T.color); gl.uniform1f(P.u.uPx, px);
+  gl.uniform1f(P.u.uWorldW, worldW); gl.uniform1f(P.u.uEnc, ENC);
+  gl.bindVertexArray(vao); gl.drawArraysInstanced(gl.POINTS, 0, SAMPLES, used);
+
+  // 2. 6-level Bloom pyramid
+  if (T.bloom) {
+    gl.disable(gl.BLEND);
+    let src = fbo;
+    for (const L of levels) { fs(PD, L, src.t, [1.0 / src.w, 1.0 / src.h]); src = L; }
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    for (let i = levels.length - 1; i > 0; i--) { const s = levels[i]; fs(PU, levels[i - 1], s.t, [1.0 / s.w, 1.0 / s.h]); }
+  }
+  gl.disable(gl.BLEND);
+
+  // 3. Final composite (transparent straight-RGBA in headless mode)
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
+  if (IS_HEADLESS) { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
+  gl.useProgram(PC.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, fbo.t); gl.uniform1i(PC.u.uScene, 0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, levels[0].t); gl.uniform1i(PC.u.uBloom, 1);
+  gl.uniform1f(PC.u.uBloomOn, T.bloom); gl.uniform1f(PC.u.uEnv, T.env); gl.uniform1f(PC.u.uHDR, T.hdr);
+  gl.uniform1f(PC.u.uEnc, ENC); gl.uniform1f(PC.u.uTransparent, IS_HEADLESS ? 1.0 : 0.0);
+  gl.uniform1f(PC.u.uWorldW, worldW);
+  gl.bindVertexArray(emptyVAO); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+// ------------------------------------------------------------------ Deterministic Show Scheduler
+function scheduleShow(cfg) {
+  const kind = cfg.kind || 'text';
+  const colorKey = cfg.color || 'mix';
+  const companion = cfg.companion_shells !== false;
+  const cols = colorKey === 'mix' ? [ELEM.Na, ELEM.Sr] : palette(colorKey);
+  const scaleMul = Math.max(0.62, Math.min(1.05, worldW / 620));
+
+  // Main showpiece rises right at t=0.0 so frame 0 is immediately non-empty
+  let mainSpec = null;
+  if (kind === 'text') {
+    mainSpec = textSpecSync((cfg.text || '新年快乐').trim() || '新年快乐');
+    if (mainSpec) mainSpec.cols = cols;
+  } else if (kind === 'shape') {
+    const shapeName = cfg.shape && SHAPES[cfg.shape] ? cfg.shape : 'heart';
+    const sz = Math.min(worldW * 0.36, 175);
+    mainSpec = shapeSpec(SHAPES[shapeName](), sz);
+    mainSpec.cols = cols;
+  } else if (kind === 'draw' && Array.isArray(cfg.strokes) && cfg.strokes.length) {
+    // cfg.strokes are normalized in [-1, 1] relative to burst center
+    const sz = Math.min(worldW * 0.38, 185);
+    mainSpec = shapeSpec(cfg.strokes, sz);
+    mainSpec.cols = cols;
+  }
+
+  if (mainSpec) {
+    launch(worldW * 0.50, 360, mainSpec, 0.85);
+  }
+  if (companion) {
+    // Flanking chrysanthemum & willow shells for live-stream carnival impact
+    at(0.18, () => launch(worldW * 0.24, 270, { kind: 'chrys', scale: scaleMul * 0.88, cols: [ELEM.Na, ELEM.Sr] }, 0.78));
+    at(0.38, () => launch(worldW * 0.76, 250, { kind: 'double', scale: scaleMul * 0.90, cols: [ELEM.Cu, ELEM.SrCu] }, 0.80));
+    at(1.45, () => launch(worldW * 0.30, 440, { kind: 'willow', scale: scaleMul * 0.82, cols: [ELEM.Na, ELEM.Ca] }, 0.72));
+    at(1.70, () => launch(worldW * 0.72, 420, { kind: 'strobe', scale: scaleMul * 0.80, cols: [ELEM.Mg, ELEM.Na] }, 0.72));
+  }
+}
+
+// ------------------------------------------------------------------ Headless API for CDP
+if (IS_HEADLESS) {
+  let headlessFps = 30;
+  let headlessFrames = 150;
+
+  window.__PAG_WEBGL__ = {
+    async init(cfg) {
+      const w = Number(cfg.width || 720);
+      const h = Number(cfg.height || 1280);
+      headlessFps = Number(cfg.fps || 30);
+      headlessFrames = Number(cfg.frames || 150);
+      setSeed(Number(cfg.seed || 42));
+      setupViewport(w, h);
+      resetSimulation();
+      scheduleShow(cfg);
+      return { width: W, height: H, fps: headlessFps, frames: headlessFrames, floatOK };
+    },
+    renderFrameDataUrl(frameIdx) {
+      now = frameIdx / headlessFps;
+      // Fire all events whose scheduled time <= now
+      events.sort((a, b) => a[0] - b[0]);
+      while (events.length && events[0][0] <= now + 1e-6) {
+        const [, fn] = events.shift();
+        fn();
+        events.sort((a, b) => a[0] - b[0]);
+      }
+      upload();
+      render();
+      gl.finish();
+      return sky.toDataURL('image/png');
+    },
+  };
+  return;
+}
+
+// ------------------------------------------------------------------ Interactive Studio UI
+const ink = document.getElementById('ink'), ictx = ink.getContext('2d');
+const countEl = document.getElementById('count');
+const toastEl = document.getElementById('toast');
+let colSel = 'mix', activeMode = 'text', selectedShape = 'heart';
+let drawnStrokes = []; // normalized in [-1, 1]
+let activeDrawRaw = null, rawStrokes = [], drawTimer = 0, inkFade = 0, inkPreview = [];
+
+function setToast(msg) { toastEl.textContent = msg; }
+
+function buildConfigJson() {
+  const cfg = {
+    version: 2,
+    engine: 'webgl2',
+    width: 720,
+    height: 1280,
+    fps: 30,
+    frames: 150,
+    seed: 42,
+    kind: activeMode,
+    color: colSel,
+    companion_shells: document.getElementById('chkCompanion').checked,
+  };
+  if (activeMode === 'text') {
+    cfg.text = document.getElementById('txt').value.trim() || '新年快乐';
+  } else if (activeMode === 'shape') {
+    cfg.shape = selectedShape;
+  } else if (activeMode === 'draw') {
+    cfg.strokes = drawnStrokes;
+  }
+  return cfg;
+}
+
+function playCurrent() {
+  const cfg = buildConfigJson();
+  if (cfg.kind === 'draw' && (!cfg.strokes || !cfg.strokes.length)) {
+    setToast('请先在上方夜空手绘几笔，再点击「发射播放」或「导出 JSON」。');
+    return;
+  }
+  setSeed(cfg.seed + Math.floor(now * 10));
+  scheduleShow(cfg);
+  setToast(`已发射 WebGL2 高清烟花（模式：${cfg.kind}，焰色：${cfg.color}）。`);
+}
+
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => {
+    x.setAttribute('aria-selected', x === t ? 'true' : 'false');
+    document.getElementById(x.dataset.pane).hidden = x !== t;
+  });
+  activeMode = t.id.replace('tab-', '');
+});
+
+document.querySelectorAll('#shapes .chip').forEach(b => b.onclick = () => {
+  selectedShape = b.dataset.shape;
+  document.querySelectorAll('#shapes .chip').forEach(x => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+  playCurrent();
+});
+
+document.querySelectorAll('#colors .chip').forEach(b => b.onclick = () => {
+  colSel = b.dataset.col;
+  document.querySelectorAll('#colors .chip').forEach(x => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+});
+
+document.getElementById('textForm').addEventListener('submit', e => { e.preventDefault(); playCurrent(); });
+document.getElementById('btnPlay').onclick = playCurrent;
+document.getElementById('btnClearDraw').onclick = () => {
+  drawnStrokes = []; rawStrokes = []; inkPreview = []; inkFade = 0;
+  setToast('手绘已清空。');
+};
+
+document.getElementById('btnExport').onclick = () => {
+  const cfg = buildConfigJson();
+  if (cfg.kind === 'draw' && (!cfg.strokes || !cfg.strokes.length)) {
+    setToast('手绘为空，请先画几笔再导出 JSON。');
+    return;
+  }
+  const blob = new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'firework_webgl.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setToast('已导出 firework_webgl.json（720×1280 @ 30fps · 5秒 WebGL2 透明底配置）。');
+};
+
+// Freehand drawing on sky
+function toWorld(e) { return [e.clientX / innerWidth * worldW, e.clientY / innerHeight * 1000]; }
+sky.addEventListener('pointerdown', e => {
+  const p = toWorld(e);
+  if (activeMode === 'draw') {
+    sky.setPointerCapture(e.pointerId);
+    activeDrawRaw = [p];
+    rawStrokes.push(activeDrawRaw);
+    clearTimeout(drawTimer);
+    inkFade = 0;
+    return;
+  }
+  const y = Math.min(Math.max(p[1], skyTop + 40), skyBottom - 40);
+  launch(p[0], y, { kind: ['peony', 'chrys', 'willow', 'double'][Math.floor(Math.random() * 4)], scale: 0.9, cols: palette(colSel) }, 0.8);
+});
+sky.addEventListener('pointermove', e => { if (activeDrawRaw) activeDrawRaw.push(toWorld(e)); });
+const endStroke = () => {
+  if (!activeDrawRaw) return;
+  activeDrawRaw = null;
+  clearTimeout(drawTimer);
+  drawTimer = setTimeout(() => {
+    const all = rawStrokes.flat();
+    if (all.length < 4) { rawStrokes = []; return; }
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    all.forEach(([x, y]) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); });
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const halfSpan = Math.max(20, (x1 - x0) / 2, (y1 - y0) / 2);
+    drawnStrokes = rawStrokes.map(st => st.map(([x, y]) => [Number(((x - cx) / halfSpan).toFixed(4)), Number(((y - cy) / halfSpan).toFixed(4))]));
+    inkPreview = rawStrokes;
+    rawStrokes = [];
+    inkFade = 1;
+    playCurrent();
+  }, 700);
+};
+sky.addEventListener('pointerup', endStroke);
+sky.addEventListener('pointercancel', endStroke);
+
+function drawInk() {
+  const s = ink.width / innerWidth;
+  ictx.clearRect(0, 0, ink.width, ink.height);
+  const paint = (list, a) => {
+    ictx.strokeStyle = `rgba(255,200,95,${a})`;
+    ictx.lineWidth = 3 * s; ictx.lineCap = ictx.lineJoin = 'round';
+    ictx.shadowColor = 'rgba(255,190,80,0.85)'; ictx.shadowBlur = 10 * s;
+    list.forEach(st => {
+      ictx.beginPath();
+      st.forEach(([x, y], i) => {
+        const X = x / worldW * innerWidth * s, Y = y / 1000 * innerHeight * s;
+        i ? ictx.lineTo(X, Y) : ictx.moveTo(X, Y);
       });
+      ictx.stroke();
+    });
+  };
+  if (rawStrokes.length) paint(rawStrokes, 0.92);
+  if (inkFade > 0) { paint(inkPreview, inkFade * 0.92); inkFade -= 0.03; }
+}
 
-      document.querySelectorAll(".size-btn").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          currentSize = parseFloat(btn.dataset.size);
-          document.querySelectorAll(".size-btn").forEach((b) => b.classList.remove("active-pill"));
-          btn.classList.add("active-pill");
-        });
-      });
+const t00 = performance.now() / 1000;
+let lastCount = 0;
+function loop() {
+  now = performance.now() / 1000 - t00;
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i][0] <= now) { const fn = events[i][1]; events.splice(i, 1); fn(); }
+  }
+  upload(); render();
+  if (now - lastCount > 0.25) {
+    lastCount = now;
+    live = live.filter(l => l[0] > now);
+    countEl.textContent = '粒子 ' + live.reduce((s, l) => s + l[1], 0).toLocaleString('zh-CN');
+  }
+  drawInk();
+  requestAnimationFrame(loop);
+}
 
-      function resizeCanvas() {
-        const rect = canvas.getBoundingClientRect();
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        canvas.width = Math.round(rect.width * dpr);
-        canvas.height = Math.round(rect.height * dpr);
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        if (mode === "draw") renderDrawCanvas();
-      }
-      window.addEventListener("resize", resizeCanvas);
-
-      function setToast(msg, cls = "") {
-        toastEl.textContent = msg;
-        toastEl.className = "toast" + (cls ? " " + cls : "");
-      }
-
-      // Sample strokes evenly into exportable firework points in [-1, 1]
-      function sampleFireworkPoints(maxPoints = 260) {
-        const raw = [];
-        const minSpacing = 0.045;
-        for (const st of strokes) {
-          if (!st.pts.length) continue;
-          let last = st.pts[0];
-          raw.push({ x: last.x, y: last.y, color: st.color, size: st.size });
-          for (let i = 1; i < st.pts.length; i++) {
-            const p = st.pts[i];
-            const dx = p.x - last.x;
-            const dy = p.y - last.y;
-            const dist = Math.hypot(dx, dy);
-            if (dist >= minSpacing) {
-              const steps = Math.max(1, Math.floor(dist / minSpacing));
-              for (let s = 1; s <= steps; s++) {
-                const t = s / steps;
-                raw.push({
-                  x: last.x + dx * t,
-                  y: last.y + dy * t,
-                  color: st.color,
-                  size: st.size,
-                });
-              }
-              last = p;
-            }
-          }
-        }
-        if (raw.length <= maxPoints) {
-          return raw.map((p) => ({
-            x: Number(p.x.toFixed(4)),
-            y: Number(p.y.toFixed(4)),
-            color: p.color,
-            size: Number(p.size.toFixed(2)),
-          }));
-        }
-        const sampled = [];
-        const stride = raw.length / maxPoints;
-        for (let i = 0; i < maxPoints; i++) {
-          const p = raw[Math.floor(i * stride)];
-          sampled.push({
-            x: Number(p.x.toFixed(4)),
-            y: Number(p.y.toFixed(4)),
-            color: p.color,
-            size: Number(p.size.toFixed(2)),
-          });
-        }
-        return sampled;
-      }
-
-      function updateBadge(frameNum = null) {
-        const count = sampleFireworkPoints().length;
-        if (mode === "draw") {
-          statusBadge.innerHTML = `<strong>绘制模式</strong> · ${count} 个烟花粒子`;
-        } else {
-          const f = frameNum === null ? 0 : frameNum;
-          statusBadge.innerHTML = `<strong>播放预览</strong> · 帧 ${f} / ${CONFIG.frames - 1}`;
-        }
-      }
-
-      function getCanvasPoint(evt) {
-        const rect = canvas.getBoundingClientRect();
-        const cx = rect.width * 0.5;
-        const cy = rect.height * 0.5;
-        const radius = Math.min(rect.width, rect.height) * 0.42;
-        const x = (evt.clientX - rect.left - cx) / radius;
-        const y = (evt.clientY - rect.top - cy) / radius;
-        // Clamp inside circular shell
-        const r = Math.hypot(x, y);
-        if (r > 1.0) {
-          return { x: x / r, y: y / r };
-        }
-        return { x, y };
-      }
-
-      function renderDrawCanvas() {
-        const w = canvas.getBoundingClientRect().width;
-        const h = canvas.getBoundingClientRect().height;
-        const cx = w * 0.5;
-        const cy = h * 0.5;
-        const radius = Math.min(w, h) * 0.42;
-
-        ctx.clearRect(0, 0, w, h);
-        // Night sky background
-        const bgGrad = ctx.createRadialGradient(cx, cy, radius * 0.1, cx, cy, Math.max(w, h) * 0.72);
-        bgGrad.addColorStop(0, "#0d1324");
-        bgGrad.addColorStop(1, "#04060c");
-        ctx.fillStyle = bgGrad;
-        ctx.fillRect(0, 0, w, h);
-
-        // Circular shell guide
-        ctx.save();
-        ctx.strokeStyle = "rgba(139, 149, 179, 0.25)";
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([6, 6]);
-        ctx.beginPath();
-        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-        ctx.stroke();
-
-        // Crosshair center
-        ctx.setLineDash([]);
-        ctx.strokeStyle = "rgba(139, 149, 179, 0.16)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(cx - 10, cy);
-        ctx.lineTo(cx + 10, cy);
-        ctx.moveTo(cx, cy - 10);
-        ctx.lineTo(cx, cy + 10);
-        ctx.stroke();
-        ctx.restore();
-
-        // Render drawn strokes with glow
-        for (const st of strokes) {
-          if (!st.pts.length) continue;
-          ctx.save();
-          ctx.lineCap = "round";
-          ctx.lineJoin = "round";
-          ctx.strokeStyle = st.color;
-          ctx.fillStyle = st.color;
-          ctx.shadowColor = st.color;
-          ctx.shadowBlur = 12 * st.size;
-          ctx.lineWidth = Math.max(3, 7 * st.size);
-
-          if (st.pts.length === 1) {
-            const px = cx + st.pts[0].x * radius;
-            const py = cy + st.pts[0].y * radius;
-            ctx.beginPath();
-            ctx.arc(px, py, ctx.lineWidth * 0.5, 0, Math.PI * 2);
-            ctx.fill();
-          } else {
-            ctx.beginPath();
-            st.pts.forEach((p, i) => {
-              const px = cx + p.x * radius;
-              const py = cy + p.y * radius;
-              if (i === 0) ctx.moveTo(px, py);
-              else ctx.lineTo(px, py);
-            });
-            ctx.stroke();
-          }
-          ctx.restore();
-        }
-        updateBadge();
-      }
-
-      // Pointer drawing handlers
-      canvas.addEventListener("pointerdown", (e) => {
-        if (mode !== "draw") return;
-        e.preventDefault();
-        canvas.setPointerCapture(e.pointerId);
-        drawing = true;
-        const p = getCanvasPoint(e);
-        activeStroke = { color: currentColor, size: currentSize, pts: [p] };
-        strokes.push(activeStroke);
-        renderDrawCanvas();
-      });
-
-      canvas.addEventListener("pointermove", (e) => {
-        if (!drawing || mode !== "draw" || !activeStroke) return;
-        e.preventDefault();
-        const p = getCanvasPoint(e);
-        const last = activeStroke.pts[activeStroke.pts.length - 1];
-        if (Math.hypot(p.x - last.x, p.y - last.y) >= 0.015) {
-          activeStroke.pts.push(p);
-          renderDrawCanvas();
-        }
-      });
-
-      function endStroke() {
-        drawing = false;
-        activeStroke = null;
-      }
-      canvas.addEventListener("pointerup", endStroke);
-      canvas.addEventListener("pointercancel", endStroke);
-
-      // Draw glowing spark circle
-      function drawGlowDot(x, y, radius, hex, opacity) {
-        if (opacity <= 0.01 || radius <= 0.5) return;
-        const grad = ctx.createRadialGradient(x, y, 0, x, y, radius);
-        grad.addColorStop(0, `rgba(255, 255, 255, ${opacity.toFixed(3)})`);
-        grad.addColorStop(0.32, hexToRgba(hex, opacity * 0.92));
-        grad.addColorStop(1, hexToRgba(hex, 0));
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(x, y, radius, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      function hexToRgba(hex, alpha) {
-        const clean = hex.replace("#", "");
-        const r = parseInt(clean.slice(0, 2), 16);
-        const g = parseInt(clean.slice(2, 4), 16);
-        const b = parseInt(clean.slice(4, 6), 16);
-        return `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
-      }
-
-      function buildExportJson() {
-        return {
-          version: 1,
-          mode: "drawn",
-          width: CONFIG.width,
-          height: CONFIG.height,
-          fps: CONFIG.fps,
-          frames: CONFIG.frames,
-          seed: CONFIG.seed,
-          launch: { ...CONFIG.launch },
-          physics: { ...CONFIG.physics },
-          points: sampleFireworkPoints(260),
-        };
-      }
-
-      function preparePlaybackParticles(data) {
-        const rng = mulberry32(data.seed || 42);
-        const { drag, spread, gravity, life } = data.physics;
-        const burstX = data.launch.burst_x;
-        const burstY = data.launch.burst_y;
-        return data.points.map((pt) => {
-          const jitterX = (rng() - 0.5) * 0.025;
-          const jitterY = (rng() - 0.5) * 0.025;
-          const targetDx = (pt.x + jitterX) * spread;
-          const targetDy = (pt.y + jitterY) * spread;
-          return {
-            x0: burstX,
-            y0: burstY,
-            vx: targetDx * (1.0 - drag),
-            vy: targetDy * (1.0 - drag),
-            color: pt.color,
-            size: pt.size || 1.0,
-            drag: drag + (rng() - 0.5) * 0.008,
-            gravity: gravity * (0.88 + rng() * 0.24),
-            life: life * (0.92 + rng() * 0.16),
-            phase: rng() * Math.PI * 2,
-          };
-        });
-      }
-
-      function particlePos(p, dt, w, h) {
-        if (dt <= 0) return [p.x0 * w, p.y0 * h];
-        const unit = Math.min(w, h);
-        const factor = (1.0 - Math.pow(p.drag, dt)) / (1.0 - p.drag);
-        const x = p.x0 * w + p.vx * unit * factor;
-        const y = p.y0 * h + p.vy * unit * factor + 0.5 * p.gravity * (unit / 720.0) * dt * dt;
-        return [x, y];
-      }
-
-      function renderPlayFrame(f, data) {
-        const w = canvas.getBoundingClientRect().width;
-        const h = canvas.getBoundingClientRect().height;
-        const unit = Math.min(w, h) / 720.0;
-
-        ctx.clearRect(0, 0, w, h);
-        const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.35, 10, w * 0.5, h * 0.5, Math.max(w, h) * 0.75);
-        bgGrad.addColorStop(0, "#0c1226");
-        bgGrad.addColorStop(1, "#03050a");
-        ctx.fillStyle = bgGrad;
-        ctx.fillRect(0, 0, w, h);
-
-        ctx.save();
-        ctx.globalCompositeOperation = "lighter";
-
-        const { start_x, start_y, burst_x, burst_y, burst_frame } = data.launch;
-        // 1. Ascent shell & tail
-        if (f <= burst_frame) {
-          const prog = f / Math.max(1, burst_frame);
-          for (let step = 0; step < 5; step++) {
-            const tp = Math.max(0, prog - step * 0.055);
-            const te = 1.0 - Math.pow(1.0 - tp, 1.8);
-            const px = (start_x + (burst_x - start_x) * te) * w;
-            const py = (start_y + (burst_y - start_y) * te) * h;
-            const op = (1.0 - step * 0.19) * 0.95;
-            const r = (18 - step * 2.5) * unit;
-            drawGlowDot(px, py, r, "#FFD746", op);
-          }
-        }
-
-        // 2. Burst flash bloom
-        const dtFlash = f - burst_frame;
-        if (dtFlash >= 0 && dtFlash <= 4) {
-          const op = Math.max(0, 1.0 - dtFlash * 0.23);
-          const r = (36 + dtFlash * 18) * unit;
-          drawGlowDot(burst_x * w, burst_y * h, r, "#FFF0BE", op);
-        }
-
-        // 3. Burst drawn-shape particles + trails
-        const trailSteps = data.physics.trail_steps || 4;
-        for (const p of playParticles) {
-          const dt = f - burst_frame;
-          if (dt < 0 || dt > p.life) continue;
-          const lifeFrac = dt / p.life;
-          let baseAlpha = Math.pow(1.0 - lifeFrac, 1.15);
-          if (lifeFrac > 0.52) {
-            baseAlpha *= 0.65 + 0.35 * Math.sin(f * 0.85 + p.phase);
-          }
-          for (let t = 0; t < trailSteps; t++) {
-            const tDt = dt - t * 0.7;
-            if (tDt < 0) continue;
-            const [px, py] = particlePos(p, tDt, w, h);
-            const fade = Math.pow(1.0 - t / trailSteps, 1.45);
-            const r = p.size * (14 - t * 2.3) * unit;
-            drawGlowDot(px, py, r, p.color, baseAlpha * fade);
-          }
-        }
-        ctx.restore();
-
-        const pct = Math.min(100, (f / Math.max(1, data.frames - 1)) * 100);
-        progressFill.style.width = `${pct.toFixed(1)}%`;
-        updateBadge(Math.min(data.frames - 1, Math.floor(f)));
-      }
-
-      function startPlayback() {
-        const data = buildExportJson();
-        if (!data.points.length) {
-          setToast("请先在画板里画一点图形（或点右上角「♥ 爱心 / ★ 星形」示例）再发射！", "warn");
-          return;
-        }
-        mode = "play";
-        drawControls.style.display = "none";
-        btnUndo.disabled = true;
-        btnClear.disabled = true;
-        btnPlay.textContent = "↻ 重新发射";
-        btnEdit.style.display = "";
-        progressBar.classList.add("visible");
-
-        playParticles = preparePlaybackParticles(data);
-        playStartTime = performance.now();
-        if (rafId) cancelAnimationFrame(rafId);
-
-        const durationMs = (data.frames / data.fps) * 1000;
-        function tick(now) {
-          if (mode !== "play") return;
-          const elapsed = (now - playStartTime) % (durationMs + 450);
-          const frameFloat = Math.min(data.frames - 1, (elapsed / 1000) * data.fps);
-          renderPlayFrame(frameFloat, data);
-          rafId = requestAnimationFrame(tick);
-        }
-        rafId = requestAnimationFrame(tick);
-        setToast(`正在播放（${data.points.length} 个粒子，${data.frames} 帧 @ ${data.fps}fps），可随时点击「导出 JSON」。`, "ok");
-      }
-
-      function stopPlayback() {
-        mode = "draw";
-        if (rafId) cancelAnimationFrame(rafId);
-        rafId = null;
-        drawControls.style.display = "";
-        btnUndo.disabled = false;
-        btnClear.disabled = false;
-        btnPlay.textContent = "▶ 发射播放";
-        btnEdit.style.display = "none";
-        progressBar.classList.remove("visible");
-        renderDrawCanvas();
-        setToast("已返回绘制模式，可继续补充笔画或修改。");
-      }
-
-      function exportJson() {
-        const data = buildExportJson();
-        if (!data.points.length) {
-          setToast("画板为空，请先绘制图形后再导出 JSON。", "warn");
-          return;
-        }
-        const jsonText = JSON.stringify(data, null, 2);
-        const blob = new Blob([jsonText], { type: "application/json" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = "firework.json";
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        setToast(`已导出 firework.json（${data.points.length} 个粒子，${data.width}×${data.height}@${data.fps}fps）。`, "ok");
-      }
-
-      // Built-in quick presets for one-click testing
-      function drawPresetHeart() {
-        stopPlayback();
-        strokes = [];
-        const pts = [];
-        const N = 64;
-        for (let i = 0; i <= N; i++) {
-          const t = (Math.PI * 2 * i) / N;
-          const hx = 16 * Math.pow(Math.sin(t), 3);
-          const hy = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
-          pts.push({ x: hx / 20, y: hy / 20 });
-        }
-        strokes.push({ color: "#FF5F91", size: 1.05, pts });
-        // Inner golden sparkle ring
-        const inner = [];
-        for (let i = 0; i <= 24; i++) {
-          const t = (Math.PI * 2 * i) / 24;
-          inner.push({ x: Math.cos(t) * 0.25, y: Math.sin(t) * 0.25 });
-        }
-        strokes.push({ color: "#FFD746", size: 0.85, pts: inner });
-        renderDrawCanvas();
-        setToast("已载入示例「♥ 爱心」烟花，可继续加画或直接点击「发射播放」。", "ok");
-      }
-
-      function drawPresetStar() {
-        stopPlayback();
-        strokes = [];
-        const pts = [];
-        const spikes = 5;
-        const outerR = 0.78;
-        const innerR = 0.34;
-        for (let i = 0; i <= spikes * 2; i++) {
-          const r = i % 2 === 0 ? outerR : innerR;
-          const angle = -Math.PI / 2 + (Math.PI * i) / spikes;
-          pts.push({ x: Math.cos(angle) * r, y: Math.sin(angle) * r });
-        }
-        strokes.push({ color: "#FFD746", size: 1.05, pts });
-        const ring = [];
-        for (let i = 0; i <= 36; i++) {
-          const angle = (Math.PI * 2 * i) / 36;
-          ring.push({ x: Math.cos(angle) * 0.88, y: Math.sin(angle) * 0.88 });
-        }
-        strokes.push({ color: "#46E1FF", size: 0.8, pts: ring });
-        renderDrawCanvas();
-        setToast("已载入示例「★ 星形」烟花，可继续加画或直接点击「发射播放」。", "ok");
-      }
-
-      btnUndo.addEventListener("click", () => {
-        if (strokes.length > 0) {
-          strokes.pop();
-          renderDrawCanvas();
-          setToast("已撤销上一笔。");
-        }
-      });
-
-      btnClear.addEventListener("click", () => {
-        strokes = [];
-        renderDrawCanvas();
-        setToast("画板已清空。");
-      });
-
-      btnPlay.addEventListener("click", startPlayback);
-      btnEdit.addEventListener("click", stopPlayback);
-      btnExport.addEventListener("click", exportJson);
-      document.getElementById("btnPresetHeart").addEventListener("click", drawPresetHeart);
-      document.getElementById("btnPresetStar").addEventListener("click", drawPresetStar);
-
-      // Init with a default heart preset so user can immediately click Play or Clear and draw
-      resizeCanvas();
-      drawPresetHeart();
-    })();
-  </script>
+function handleResize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+  setupViewport(innerWidth * dpr, innerHeight * dpr);
+}
+addEventListener('resize', handleResize);
+handleResize();
+at(0.3, () => playCurrent());
+requestAnimationFrame(loop);
+})();
+</script>
 </body>
 </html>

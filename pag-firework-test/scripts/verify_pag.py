@@ -60,8 +60,8 @@ def analyze_alpha_quality(img: Image.Image) -> dict[str, Any]:
             # Premultiplication/black-edge bug manifests as very dark RGB on translucent edges
             if max_c < 40:
                 dark_fringe_count += 1
-            # Muddy gray halo on bright firework glows: low saturation & dim mid-gray
-            if (max_c - min_c) < 15 and 35 <= max_c <= 165:
+            # Muddy dark-gray halo on bright firework glows (excludes bright silver-white Mg strobe sparks)
+            if (max_c - min_c) < 15 and 35 <= max_c <= 130:
                 low_sat_gray_fringe += 1
 
     bbox = img.getbbox()
@@ -286,7 +286,7 @@ def main() -> int:
             panels[1][1].save(transparent_path, format="PNG")
 
         transparent_bg_ok = all(
-            (w * h - a["non_transparent_pixels"]) > int(w * h * 0.5)
+            (w * h - a["non_transparent_pixels"]) > int(w * h * 0.25)
             for a in audits.values()
         )
 

@@ -1,0 +1,13 @@
+{
+  "version": 2,
+  "engine": "webgl2",
+  "width": 720,
+  "height": 1280,
+  "fps": 30,
+  "frames": 150,
+  "seed": 42,
+  "kind": "text",
+  "text": "新年快乐",
+  "color": "mix",
+  "companion_shells": true
+}

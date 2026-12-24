@@ -52,13 +52,16 @@ def build_split_rgb_frame(
     width: int,
     height: int,
     alpha_start_x: int,
-    bleed_px: int = 4,
+    alpha_start_y: int,
+    bleed_px: int = 2,
 ) -> Image.Image:
-    """Construct [RGB (bleed-padded) | seam padding | Alpha grayscale] RGB24 frame."""
-    total_w = alpha_start_x + width
+    """Construct RGB (bleed-padded) + seam padding + Alpha grayscale RGB24 frame."""
+    total_w = (alpha_start_x + width) if alpha_start_x > 0 else width
+    total_h = (alpha_start_y + height) if alpha_start_y > 0 else height
     if total_w % 2 != 0:
         total_w += 1
-    total_h = height if height % 2 == 0 else height + 1
+    if total_h % 2 != 0:
+        total_h += 1
 
     out = Image.new("RGB", (total_w, total_h), (0, 0, 0))
 
@@ -67,16 +70,23 @@ def build_split_rgb_frame(
     alpha_rgb = Image.merge("RGB", (alpha_l, alpha_l, alpha_l))
 
     out.paste(rgb_bleed, (0, 0))
-    out.paste(alpha_rgb, (alpha_start_x, 0))
+    out.paste(alpha_rgb, (alpha_start_x, alpha_start_y))
 
-    # Fill seam padding between RGB right edge and Alpha left edge (matching PAG FillYUVPadding)
-    pad_w = alpha_start_x - width
-    if pad_w > 0:
+    # Fill seam padding between RGB and Alpha regions (matching PAG FillYUVPadding)
+    if alpha_start_x > width:
+        pad_w = alpha_start_x - width
         half = pad_w // 2
         rgb_right_col = rgb_bleed.crop((width - 1, 0, width, height)).resize((half, height), Image.Resampling.NEAREST)
         alpha_left_col = alpha_rgb.crop((0, 0, 1, height)).resize((pad_w - half, height), Image.Resampling.NEAREST)
         out.paste(rgb_right_col, (width, 0))
         out.paste(alpha_left_col, (width + half, 0))
+    elif alpha_start_y > height:
+        pad_h = alpha_start_y - height
+        half = pad_h // 2
+        rgb_bot_row = rgb_bleed.crop((0, height - 1, width, height)).resize((width, half), Image.Resampling.NEAREST)
+        alpha_top_row = alpha_rgb.crop((0, 0, width, 1)).resize((width, pad_h - half), Image.Resampling.NEAREST)
+        out.paste(rgb_bot_row, (0, height))
+        out.paste(alpha_top_row, (0, height + half))
 
     return out
 
@@ -88,11 +98,11 @@ def main() -> int:
     parser.add_argument("--width", type=int, required=True)
     parser.add_argument("--height", type=int, required=True)
     parser.add_argument("--fps", type=float, default=30.0)
-    parser.add_argument("--crf", type=int, default=22, help="x264 CRF quality (lower=higher quality, 20-26 typical)")
+    parser.add_argument("--crf", type=int, default=18, help="x264 CRF quality (16-20 HD, 22-26 compact)")
     parser.add_argument("--preset", default="medium", help="x264 preset")
     parser.add_argument("--gop", type=int, default=30, help="Keyframe interval in frames")
     parser.add_argument("--seam-pad", type=int, default=16, help="Padding px between RGB and Alpha (16=macroblock aligned)")
-    parser.add_argument("--bleed-px", type=int, default=4, help="RGB color dilation px into transparent region")
+    parser.add_argument("--bleed-px", type=int, default=2, help="RGB color dilation px into transparent region")
     args = parser.parse_args()
 
     frames_dir = Path(args.frames_dir)
@@ -100,14 +110,26 @@ def main() -> int:
     if not pngs:
         raise SystemExit(f"No frame_*.png found in {frames_dir}")
 
-    # Align width/height to even, align alpha_start_x to macroblock boundary if seam_pad is 16
-    alpha_start_x = args.width + args.seam_pad
-    if alpha_start_x % 2 != 0:
-        alpha_start_x += 1
-    video_w = alpha_start_x + args.width
+    # Adaptive split direction: portrait/square -> side-by-side; landscape -> top-bottom (keeps both axes <= 2048)
+    if args.width <= args.height:
+        alpha_start_x = args.width + args.seam_pad
+        if alpha_start_x % 2 != 0:
+            alpha_start_x += 1
+        alpha_start_y = 0
+        video_w = alpha_start_x + args.width
+        video_h = args.height
+    else:
+        alpha_start_x = 0
+        alpha_start_y = args.height + args.seam_pad
+        if alpha_start_y % 2 != 0:
+            alpha_start_y += 1
+        video_w = args.width
+        video_h = alpha_start_y + args.height
+
     if video_w % 2 != 0:
         video_w += 1
-    video_h = args.height if args.height % 2 == 0 else args.height + 1
+    if video_h % 2 != 0:
+        video_h += 1
 
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -125,7 +147,7 @@ def main() -> int:
         "-vf", "scale=in_color_matrix=bt601:out_color_matrix=bt601:out_range=tv",
         "-c:v", "libx264",
         "-profile:v", "main",
-        "-level:v", "4.0",
+        "-level:v", "4.2",
         "-pix_fmt", "yuv420p",
         "-bf", "0",
         "-g", str(args.gop),
@@ -155,6 +177,7 @@ def main() -> int:
                 width=args.width,
                 height=args.height,
                 alpha_start_x=alpha_start_x,
+                alpha_start_y=alpha_start_y,
                 bleed_px=args.bleed_px,
             )
             proc.stdin.write(split_frame.tobytes())
@@ -177,7 +200,7 @@ def main() -> int:
         "video_width": video_w,
         "video_height": video_h,
         "alpha_start_x": alpha_start_x,
-        "alpha_start_y": 0,
+        "alpha_start_y": alpha_start_y,
         "crf": args.crf,
         "preset": args.preset,
         "bleed_px": args.bleed_px,
