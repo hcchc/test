@@ -28,26 +28,26 @@ pag-firework-test/
 
 ---
 
-## 0. Docker 方式（推荐：宿主机零依赖、零残留，macOS Apple Silicon / Intel / Linux 通用）
+## 0. Docker 方式（推荐：宿主机零依赖、零编译、约 30 秒就绪）
 
-只需本机安装 Docker，无需 Xcode、无需 Ninja、不在宿主机留任何 `libpag` 残留：
+仓库已内置预编译好的 Linux x64 工具包 `prebuilt/pag-tools-linux-x64.tar.gz`（15 MB，含 `pag_packer`、`pag_smoke_verify` 与 SwiftShader），默认 `Dockerfile` **无需从源码编译 `libpag`**（如需从源码全量编译，见 `Dockerfile.source`）：
 
 ```bash
-# 1. 拉取仓库分支
+# 1. 拉取分支（若本地已有目录，直接 git pull 即可）
 git clone -b feat/pag-firework-test https://github.com/hcchc/test.git
 cd test/pag-firework-test
 
-# 2. 构建镜像（首次编译 libpag 约 8~12 分钟，之后永久缓存复用）
+# 2. 构建镜像（免编译，只需安装 python3/PIL/ffmpeg，约 20~30 秒完成）
 docker build --platform linux/amd64 -t pag-firework .
 
-# 3. 转换网页导出的 firework.json -> 透明底 .pag（把你的 json 放在当前目录或 ~/Downloads）
+# 3. 转换网页导出的 firework.json -> 透明底 .pag（把你的 json 放在 ~/Downloads）
 docker run --rm --platform linux/amd64 \
   -v ~/Downloads:/data \
   pag-firework \
   --input /data/firework.json \
   --output /data/firework.pag
 
-# 极速小体积模式（跳过预览图生成）
+# 极速小体积模式（跳过预览图生成，产物体积 ~280 KB）
 docker run --rm --platform linux/amd64 \
   -v ~/Downloads:/data \
   pag-firework \
