@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INPUT_JSON="${ROOT_DIR}/input/firework.json"
 OUT_DIR="${ROOT_DIR}/out"
-OUT_PAG="${OUT_DIR}/firework.pag"
+OUT_PAG=""
 WORK_ROOT="${ROOT_DIR}/work"
 TOOLS_BUILD_DIR="${ROOT_DIR}/tools/build"
 LIBPAG_ROOT="${LIBPAG_ROOT:-/home/antigravity/libpag}"
@@ -13,6 +13,51 @@ WEBP_QUALITY="${WEBP_QUALITY:-85}"
 H264_CRF="${H264_CRF:-22}"
 H264_PRESET="${H264_PRESET:-medium}"
 H264_BLEED_PX="${H264_BLEED_PX:-4}"
+SKIP_VERIFY=0
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") [options]
+
+Convert a firework JSON (exported from web/index.html or input/firework.json)
+into a transparent-background .pag animation file.
+
+Options:
+  -i, --input <path>      Input JSON file (default: input/firework.json)
+  -o, --output <path>     Output .pag file path (default: out/firework.pag)
+  -m, --mode <mode>       Packing mode: video_h264 (default) | cropped_webp | cropped_png | full_png
+      --crf <num>         H.264 CRF quality for video_h264 mode (default: 22, higher=smaller file)
+      --preset <name>     x264 preset (default: medium, e.g. fast / medium)
+      --bleed-px <num>    RGB edge bleed pixels to prevent 4:2:0 dark fringes (default: 4)
+      --skip-verify       Skip libpag offscreen smoke verification & preview generation
+  -h, --help              Show this help message
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -i|--input) INPUT_JSON="$2"; shift 2 ;;
+    -o|--output) OUT_PAG="$2"; shift 2 ;;
+    -m|--mode) PACK_MODE="$2"; shift 2 ;;
+    --crf) H264_CRF="$2"; shift 2 ;;
+    --preset) H264_PRESET="$2"; shift 2 ;;
+    --bleed-px) H264_BLEED_PX="$2"; shift 2 ;;
+    --skip-verify) SKIP_VERIFY=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
+  esac
+done
+
+if [[ -z "${OUT_PAG}" ]]; then
+  OUT_PAG="${OUT_DIR}/firework.pag"
+else
+  OUT_DIR="$(cd "$(dirname "${OUT_PAG}")" 2>/dev/null && pwd || dirname "${OUT_PAG}")"
+fi
+
+if [[ ! -f "${INPUT_JSON}" ]]; then
+  echo "ERROR: input JSON not found: ${INPUT_JSON}" >&2
+  exit 1
+fi
 
 mkdir -p "${OUT_DIR}" "${WORK_ROOT}"
 TMP_DIR="$(mktemp -d "${WORK_ROOT}/run_XXXXXX")"
@@ -24,7 +69,7 @@ trap cleanup EXIT
 
 # 0. Probe environment (no fabricated flags)
 python3 - "${TMP_DIR}/env_probe.json" "${LIBPAG_ROOT}" "${TOOLS_BUILD_DIR}" <<'PYEOF'
-import json, os, platform, shutil, subprocess, sys
+import json, platform, shutil, subprocess, sys
 from pathlib import Path
 
 out_path = Path(sys.argv[1])
@@ -70,15 +115,15 @@ out_path.write_text(json.dumps(probe, indent=2, ensure_ascii=False), encoding="u
 PYEOF
 
 # 1. Generate RGBA transparent PNG sequence
-echo "[1/3] Rendering RGBA transparent PNG frames..."
+echo "[1/3] Rendering RGBA transparent PNG frames from ${INPUT_JSON}..."
 python3 "${ROOT_DIR}/scripts/render_frames.py" \
   --config "${INPUT_JSON}" \
   --out-dir "${TMP_DIR}/frames" \
   --summary-json "${TMP_DIR}/render_summary.json" >/dev/null
 
-# Read width, height, fps from input/firework.json
+# Read width, height, fps from input JSON
 read -r CFG_W CFG_H CFG_FPS < <(
-  python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print(c["width"], c["height"], c["fps"])' "${INPUT_JSON}"
+  python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print(c.get("width",720), c.get("height",720), c.get("fps",30))' "${INPUT_JSON}"
 )
 
 # 2. Detect available convertor (Branch A: system CLI; Branch B: libpag C++ SDK prototype)
@@ -95,6 +140,10 @@ elif [[ -x "${TOOLS_BUILD_DIR}/pag_packer" ]]; then
   EXTRA_ARGS=(--test-reserialize)
 
   if [[ "${PACK_MODE}" == "video_h264" ]]; then
+    if ! command -v ffmpeg >/dev/null 2>&1; then
+      echo "ERROR: video_h264 mode requires ffmpeg (with libx264). Install ffmpeg or use --mode cropped_webp." >&2
+      exit 2
+    fi
     python3 "${ROOT_DIR}/scripts/encode_h264_alpha.py" \
       --frames-dir "${TMP_DIR}/frames" \
       --output "${TMP_DIR}/firework_rgba.h264" \
@@ -125,7 +174,6 @@ elif [[ -x "${TOOLS_BUILD_DIR}/pag_packer" ]]; then
       --alpha-start-y "${ALPHA_Y}" \
       "${EXTRA_ARGS[@]}" > "${TMP_DIR}/pack_raw.json"
 
-    # Merge ffmpeg H.264 stats into pack_summary.json
     python3 - "${TMP_DIR}/pack_raw.json" "${TMP_DIR}/h264_summary.json" "${TMP_DIR}/pack_summary.json" <<'PYEOF'
 import json, sys
 pack = json.load(open(sys.argv[1]))
@@ -136,7 +184,6 @@ with open(sys.argv[3], "w", encoding="utf-8") as fh:
     json.dump(pack, fh, indent=2, ensure_ascii=False)
 PYEOF
   elif [[ "${PACK_MODE}" == "cropped_png" || "${PACK_MODE}" == "cropped_webp" ]]; then
-    # Crop each frame to tight non-transparent bbox (BitmapSequenceReader clears canvas on smaller keyframe)
     python3 - "${TMP_DIR}/frames" "${TMP_DIR}/cropped" "${PACK_MODE}" "${WEBP_QUALITY}" <<'PYEOF'
 import sys
 from pathlib import Path
@@ -170,7 +217,6 @@ for png in sorted(src_dir.glob("frame_*.png")):
 (dst_dir / "frames.tsv").write_text("\n".join(manifest_lines) + "\n", encoding="utf-8")
 PYEOF
     if [[ -f "${LIBPAG_ROOT}/assets/2J.pag" ]]; then
-      # WriteImages in libpag Codec::Encode validates embedded image bytes via WebPGetInfo
       TPL_IMG="${TMP_DIR}/cropped/frame_0045.webp"
       if [[ ! -f "${TPL_IMG}" ]]; then
         python3 -c 'from PIL import Image; import sys; Image.open(sys.argv[1]).save(sys.argv[2], format="WEBP", quality=85)' \
@@ -201,8 +247,14 @@ PYEOF
       "${EXTRA_ARGS[@]}" > "${TMP_DIR}/pack_summary.json"
   fi
 else
-  echo "BLOCKED: no CLI convertor in PATH and no compiled libpag SDK prototype at ${TOOLS_BUILD_DIR}/pag_packer." >&2
+  echo "BLOCKED: pag_packer binary not found at ${TOOLS_BUILD_DIR}/pag_packer. Run tools/build_tools.sh first." >&2
   exit 2
+fi
+
+if [[ "${SKIP_VERIFY}" -eq 1 ]]; then
+  echo "[3/3] Skipping verification (--skip-verify). Output: ${OUT_PAG}"
+  cat "${TMP_DIR}/pack_summary.json"
+  exit 0
 fi
 
 # 3. Smoke verify .pag with libpag offscreen renderer and generate previews + report.json

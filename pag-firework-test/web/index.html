@@ -1,0 +1,798 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>手绘烟花模拟器 · PAG 导出</title>
+  <style>
+    :root {
+      --bg: #07090f;
+      --panel: #111522;
+      --border: #232a3e;
+      --text: #eef2ff;
+      --muted: #8b95b3;
+      --accent: #ffb84d;
+      --accent-hover: #ffc973;
+      --btn: #1a2033;
+      --btn-hover: #252e47;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at 50% 0%, #141a30 0%, var(--bg) 65%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 18px 14px 28px;
+    }
+    header {
+      width: 100%;
+      max-width: 560px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+    }
+    .subtitle {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .stage-wrap {
+      width: 100%;
+      max-width: 560px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 12px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .canvas-box {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      border-radius: 12px;
+      overflow: hidden;
+      background: #04060c;
+      border: 1px solid #1c2236;
+      touch-action: none;
+    }
+    canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: crosshair;
+    }
+    .badge {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      background: rgba(10, 14, 24, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: var(--muted);
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      pointer-events: none;
+      backdrop-filter: blur(6px);
+    }
+    .badge strong { color: var(--text); font-weight: 600; }
+    .toolbar {
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .palette {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+    .swatch {
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      border: 2px solid transparent;
+      cursor: pointer;
+      padding: 0;
+      transition: transform 0.12s ease, border-color 0.12s ease;
+    }
+    .swatch:hover { transform: scale(1.1); }
+    .swatch.active {
+      border-color: #ffffff;
+      box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25);
+      transform: scale(1.1);
+    }
+    .group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    button {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--btn);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 7px 12px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+    }
+    button:hover:not(:disabled) {
+      background: var(--btn-hover);
+      border-color: #384466;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    button.active-pill {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #161005;
+      font-weight: 700;
+    }
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+    button.export-btn {
+      background: #1d3228;
+      border-color: #2f684e;
+      color: #9bf6c8;
+      font-weight: 600;
+    }
+    button.export-btn:hover:not(:disabled) {
+      background: #244033;
+      border-color: #418f6b;
+    }
+    .progress-bar {
+      width: 100%;
+      height: 4px;
+      background: #181e30;
+      border-radius: 999px;
+      overflow: hidden;
+      display: none;
+    }
+    .progress-bar.visible { display: block; }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #ff7eb3, #ffd746, #46e1ff);
+      transition: width 0.04s linear;
+    }
+    .toast {
+      margin-top: 10px;
+      min-height: 18px;
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+    }
+    .toast.ok { color: #8af0bd; }
+    .toast.warn { color: #ffbe76; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>手绘烟花模拟器</h1>
+      <div class="subtitle">在圆框内绘制图形 -> 发射播放 -> 导出 JSON 转透明底 .pag</div>
+    </div>
+    <div class="group">
+      <button id="btnPresetHeart" type="button" title="绘制示例爱心">♥ 爱心</button>
+      <button id="btnPresetStar" type="button" title="绘制示例五角星">★ 星形</button>
+    </div>
+  </header>
+
+  <main class="stage-wrap">
+    <div class="canvas-box">
+      <canvas id="stage"></canvas>
+      <div id="statusBadge" class="badge"><strong>绘制模式</strong> · 0 个粒子</div>
+    </div>
+
+    <div id="progressBar" class="progress-bar"><div id="progressFill" class="progress-fill"></div></div>
+
+    <div class="toolbar">
+      <div id="drawControls" class="row">
+        <div id="palette" class="palette" aria-label="烟花颜色"></div>
+        <div class="group" aria-label="画笔粗细">
+          <button class="size-btn" data-size="0.75" type="button">细</button>
+          <button class="size-btn active-pill" data-size="1.0" type="button">中</button>
+          <button class="size-btn" data-size="1.35" type="button">粗</button>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="group">
+          <button id="btnUndo" type="button">撤销</button>
+          <button id="btnClear" type="button">清空</button>
+        </div>
+        <div class="group">
+          <button id="btnPlay" class="primary" type="button">▶ 发射播放</button>
+          <button id="btnEdit" type="button" style="display:none;">✎ 返回绘制</button>
+          <button id="btnExport" class="export-btn" type="button">⬇ 导出 JSON</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast">提示：画完后点击「发射播放」预览夜空绽放效果，再点击「导出 JSON」即可转 PAG。</div>
+  </main>
+
+  <script>
+    (() => {
+      const COLORS = [
+        "#FFD746", // Warm Gold
+        "#FF5F91", // Sakura Pink
+        "#46E1FF", // Cyan Spark
+        "#FF8232", // Tangerine
+        "#AF78FF", // Lavender Violet
+        "#78FFAF", // Mint Glow
+        "#FF4757", // Ruby Red
+        "#FFFFFF", // Starlight White
+      ];
+
+      const CONFIG = {
+        width: 720,
+        height: 720,
+        fps: 30,
+        frames: 90,
+        seed: 42,
+        launch: {
+          start_x: 0.5,
+          start_y: 0.90,
+          burst_x: 0.5,
+          burst_y: 0.42,
+          burst_frame: 16,
+        },
+        physics: {
+          spread: 0.36,
+          drag: 0.935,
+          gravity: 0.14,
+          life: 72,
+          trail_steps: 4,
+        },
+      };
+
+      const canvas = document.getElementById("stage");
+      const ctx = canvas.getContext("2d");
+      const paletteEl = document.getElementById("palette");
+      const statusBadge = document.getElementById("statusBadge");
+      const toastEl = document.getElementById("toast");
+      const progressBar = document.getElementById("progressBar");
+      const progressFill = document.getElementById("progressFill");
+      const btnUndo = document.getElementById("btnUndo");
+      const btnClear = document.getElementById("btnClear");
+      const btnPlay = document.getElementById("btnPlay");
+      const btnEdit = document.getElementById("btnEdit");
+      const btnExport = document.getElementById("btnExport");
+      const drawControls = document.getElementById("drawControls");
+
+      let currentColor = COLORS[0];
+      let currentSize = 1.0;
+      let strokes = []; // Array of { color, size, pts: [{x, y}] } where x,y in [-1, 1]
+      let drawing = false;
+      let activeStroke = null;
+      let mode = "draw"; // "draw" | "play"
+      let rafId = null;
+      let playStartTime = 0;
+      let playParticles = [];
+
+      // Deterministic PRNG (Mulberry32) matching render_frames.py seed behavior
+      function mulberry32(seed) {
+        let a = seed >>> 0;
+        return function () {
+          a |= 0;
+          a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      // Build color palette buttons
+      COLORS.forEach((hex, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "swatch" + (idx === 0 ? " active" : "");
+        btn.style.background = hex;
+        btn.title = hex;
+        btn.addEventListener("click", () => {
+          currentColor = hex;
+          paletteEl.querySelectorAll(".swatch").forEach((el) => el.classList.remove("active"));
+          btn.classList.add("active");
+        });
+        paletteEl.appendChild(btn);
+      });
+
+      document.querySelectorAll(".size-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          currentSize = parseFloat(btn.dataset.size);
+          document.querySelectorAll(".size-btn").forEach((b) => b.classList.remove("active-pill"));
+          btn.classList.add("active-pill");
+        });
+      });
+
+      function resizeCanvas() {
+        const rect = canvas.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(rect.width * dpr);
+        canvas.height = Math.round(rect.height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (mode === "draw") renderDrawCanvas();
+      }
+      window.addEventListener("resize", resizeCanvas);
+
+      function setToast(msg, cls = "") {
+        toastEl.textContent = msg;
+        toastEl.className = "toast" + (cls ? " " + cls : "");
+      }
+
+      // Sample strokes evenly into exportable firework points in [-1, 1]
+      function sampleFireworkPoints(maxPoints = 260) {
+        const raw = [];
+        const minSpacing = 0.045;
+        for (const st of strokes) {
+          if (!st.pts.length) continue;
+          let last = st.pts[0];
+          raw.push({ x: last.x, y: last.y, color: st.color, size: st.size });
+          for (let i = 1; i < st.pts.length; i++) {
+            const p = st.pts[i];
+            const dx = p.x - last.x;
+            const dy = p.y - last.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist >= minSpacing) {
+              const steps = Math.max(1, Math.floor(dist / minSpacing));
+              for (let s = 1; s <= steps; s++) {
+                const t = s / steps;
+                raw.push({
+                  x: last.x + dx * t,
+                  y: last.y + dy * t,
+                  color: st.color,
+                  size: st.size,
+                });
+              }
+              last = p;
+            }
+          }
+        }
+        if (raw.length <= maxPoints) {
+          return raw.map((p) => ({
+            x: Number(p.x.toFixed(4)),
+            y: Number(p.y.toFixed(4)),
+            color: p.color,
+            size: Number(p.size.toFixed(2)),
+          }));
+        }
+        const sampled = [];
+        const stride = raw.length / maxPoints;
+        for (let i = 0; i < maxPoints; i++) {
+          const p = raw[Math.floor(i * stride)];
+          sampled.push({
+            x: Number(p.x.toFixed(4)),
+            y: Number(p.y.toFixed(4)),
+            color: p.color,
+            size: Number(p.size.toFixed(2)),
+          });
+        }
+        return sampled;
+      }
+
+      function updateBadge(frameNum = null) {
+        const count = sampleFireworkPoints().length;
+        if (mode === "draw") {
+          statusBadge.innerHTML = `<strong>绘制模式</strong> · ${count} 个烟花粒子`;
+        } else {
+          const f = frameNum === null ? 0 : frameNum;
+          statusBadge.innerHTML = `<strong>播放预览</strong> · 帧 ${f} / ${CONFIG.frames - 1}`;
+        }
+      }
+
+      function getCanvasPoint(evt) {
+        const rect = canvas.getBoundingClientRect();
+        const cx = rect.width * 0.5;
+        const cy = rect.height * 0.5;
+        const radius = Math.min(rect.width, rect.height) * 0.42;
+        const x = (evt.clientX - rect.left - cx) / radius;
+        const y = (evt.clientY - rect.top - cy) / radius;
+        // Clamp inside circular shell
+        const r = Math.hypot(x, y);
+        if (r > 1.0) {
+          return { x: x / r, y: y / r };
+        }
+        return { x, y };
+      }
+
+      function renderDrawCanvas() {
+        const w = canvas.getBoundingClientRect().width;
+        const h = canvas.getBoundingClientRect().height;
+        const cx = w * 0.5;
+        const cy = h * 0.5;
+        const radius = Math.min(w, h) * 0.42;
+
+        ctx.clearRect(0, 0, w, h);
+        // Night sky background
+        const bgGrad = ctx.createRadialGradient(cx, cy, radius * 0.1, cx, cy, Math.max(w, h) * 0.72);
+        bgGrad.addColorStop(0, "#0d1324");
+        bgGrad.addColorStop(1, "#04060c");
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, w, h);
+
+        // Circular shell guide
+        ctx.save();
+        ctx.strokeStyle = "rgba(139, 149, 179, 0.25)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Crosshair center
+        ctx.setLineDash([]);
+        ctx.strokeStyle = "rgba(139, 149, 179, 0.16)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx - 10, cy);
+        ctx.lineTo(cx + 10, cy);
+        ctx.moveTo(cx, cy - 10);
+        ctx.lineTo(cx, cy + 10);
+        ctx.stroke();
+        ctx.restore();
+
+        // Render drawn strokes with glow
+        for (const st of strokes) {
+          if (!st.pts.length) continue;
+          ctx.save();
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.strokeStyle = st.color;
+          ctx.fillStyle = st.color;
+          ctx.shadowColor = st.color;
+          ctx.shadowBlur = 12 * st.size;
+          ctx.lineWidth = Math.max(3, 7 * st.size);
+
+          if (st.pts.length === 1) {
+            const px = cx + st.pts[0].x * radius;
+            const py = cy + st.pts[0].y * radius;
+            ctx.beginPath();
+            ctx.arc(px, py, ctx.lineWidth * 0.5, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.beginPath();
+            st.pts.forEach((p, i) => {
+              const px = cx + p.x * radius;
+              const py = cy + p.y * radius;
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            });
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+        updateBadge();
+      }
+
+      // Pointer drawing handlers
+      canvas.addEventListener("pointerdown", (e) => {
+        if (mode !== "draw") return;
+        e.preventDefault();
+        canvas.setPointerCapture(e.pointerId);
+        drawing = true;
+        const p = getCanvasPoint(e);
+        activeStroke = { color: currentColor, size: currentSize, pts: [p] };
+        strokes.push(activeStroke);
+        renderDrawCanvas();
+      });
+
+      canvas.addEventListener("pointermove", (e) => {
+        if (!drawing || mode !== "draw" || !activeStroke) return;
+        e.preventDefault();
+        const p = getCanvasPoint(e);
+        const last = activeStroke.pts[activeStroke.pts.length - 1];
+        if (Math.hypot(p.x - last.x, p.y - last.y) >= 0.015) {
+          activeStroke.pts.push(p);
+          renderDrawCanvas();
+        }
+      });
+
+      function endStroke() {
+        drawing = false;
+        activeStroke = null;
+      }
+      canvas.addEventListener("pointerup", endStroke);
+      canvas.addEventListener("pointercancel", endStroke);
+
+      // Draw glowing spark circle
+      function drawGlowDot(x, y, radius, hex, opacity) {
+        if (opacity <= 0.01 || radius <= 0.5) return;
+        const grad = ctx.createRadialGradient(x, y, 0, x, y, radius);
+        grad.addColorStop(0, `rgba(255, 255, 255, ${opacity.toFixed(3)})`);
+        grad.addColorStop(0.32, hexToRgba(hex, opacity * 0.92));
+        grad.addColorStop(1, hexToRgba(hex, 0));
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      function hexToRgba(hex, alpha) {
+        const clean = hex.replace("#", "");
+        const r = parseInt(clean.slice(0, 2), 16);
+        const g = parseInt(clean.slice(2, 4), 16);
+        const b = parseInt(clean.slice(4, 6), 16);
+        return `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
+      }
+
+      function buildExportJson() {
+        return {
+          version: 1,
+          mode: "drawn",
+          width: CONFIG.width,
+          height: CONFIG.height,
+          fps: CONFIG.fps,
+          frames: CONFIG.frames,
+          seed: CONFIG.seed,
+          launch: { ...CONFIG.launch },
+          physics: { ...CONFIG.physics },
+          points: sampleFireworkPoints(260),
+        };
+      }
+
+      function preparePlaybackParticles(data) {
+        const rng = mulberry32(data.seed || 42);
+        const { drag, spread, gravity, life } = data.physics;
+        const burstX = data.launch.burst_x;
+        const burstY = data.launch.burst_y;
+        return data.points.map((pt) => {
+          const jitterX = (rng() - 0.5) * 0.025;
+          const jitterY = (rng() - 0.5) * 0.025;
+          const targetDx = (pt.x + jitterX) * spread;
+          const targetDy = (pt.y + jitterY) * spread;
+          return {
+            x0: burstX,
+            y0: burstY,
+            vx: targetDx * (1.0 - drag),
+            vy: targetDy * (1.0 - drag),
+            color: pt.color,
+            size: pt.size || 1.0,
+            drag: drag + (rng() - 0.5) * 0.008,
+            gravity: gravity * (0.88 + rng() * 0.24),
+            life: life * (0.92 + rng() * 0.16),
+            phase: rng() * Math.PI * 2,
+          };
+        });
+      }
+
+      function particlePos(p, dt, w, h) {
+        if (dt <= 0) return [p.x0 * w, p.y0 * h];
+        const unit = Math.min(w, h);
+        const factor = (1.0 - Math.pow(p.drag, dt)) / (1.0 - p.drag);
+        const x = p.x0 * w + p.vx * unit * factor;
+        const y = p.y0 * h + p.vy * unit * factor + 0.5 * p.gravity * (unit / 720.0) * dt * dt;
+        return [x, y];
+      }
+
+      function renderPlayFrame(f, data) {
+        const w = canvas.getBoundingClientRect().width;
+        const h = canvas.getBoundingClientRect().height;
+        const unit = Math.min(w, h) / 720.0;
+
+        ctx.clearRect(0, 0, w, h);
+        const bgGrad = ctx.createRadialGradient(w * 0.5, h * 0.35, 10, w * 0.5, h * 0.5, Math.max(w, h) * 0.75);
+        bgGrad.addColorStop(0, "#0c1226");
+        bgGrad.addColorStop(1, "#03050a");
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+
+        const { start_x, start_y, burst_x, burst_y, burst_frame } = data.launch;
+        // 1. Ascent shell & tail
+        if (f <= burst_frame) {
+          const prog = f / Math.max(1, burst_frame);
+          for (let step = 0; step < 5; step++) {
+            const tp = Math.max(0, prog - step * 0.055);
+            const te = 1.0 - Math.pow(1.0 - tp, 1.8);
+            const px = (start_x + (burst_x - start_x) * te) * w;
+            const py = (start_y + (burst_y - start_y) * te) * h;
+            const op = (1.0 - step * 0.19) * 0.95;
+            const r = (18 - step * 2.5) * unit;
+            drawGlowDot(px, py, r, "#FFD746", op);
+          }
+        }
+
+        // 2. Burst flash bloom
+        const dtFlash = f - burst_frame;
+        if (dtFlash >= 0 && dtFlash <= 4) {
+          const op = Math.max(0, 1.0 - dtFlash * 0.23);
+          const r = (36 + dtFlash * 18) * unit;
+          drawGlowDot(burst_x * w, burst_y * h, r, "#FFF0BE", op);
+        }
+
+        // 3. Burst drawn-shape particles + trails
+        const trailSteps = data.physics.trail_steps || 4;
+        for (const p of playParticles) {
+          const dt = f - burst_frame;
+          if (dt < 0 || dt > p.life) continue;
+          const lifeFrac = dt / p.life;
+          let baseAlpha = Math.pow(1.0 - lifeFrac, 1.15);
+          if (lifeFrac > 0.52) {
+            baseAlpha *= 0.65 + 0.35 * Math.sin(f * 0.85 + p.phase);
+          }
+          for (let t = 0; t < trailSteps; t++) {
+            const tDt = dt - t * 0.7;
+            if (tDt < 0) continue;
+            const [px, py] = particlePos(p, tDt, w, h);
+            const fade = Math.pow(1.0 - t / trailSteps, 1.45);
+            const r = p.size * (14 - t * 2.3) * unit;
+            drawGlowDot(px, py, r, p.color, baseAlpha * fade);
+          }
+        }
+        ctx.restore();
+
+        const pct = Math.min(100, (f / Math.max(1, data.frames - 1)) * 100);
+        progressFill.style.width = `${pct.toFixed(1)}%`;
+        updateBadge(Math.min(data.frames - 1, Math.floor(f)));
+      }
+
+      function startPlayback() {
+        const data = buildExportJson();
+        if (!data.points.length) {
+          setToast("请先在画板里画一点图形（或点右上角「♥ 爱心 / ★ 星形」示例）再发射！", "warn");
+          return;
+        }
+        mode = "play";
+        drawControls.style.display = "none";
+        btnUndo.disabled = true;
+        btnClear.disabled = true;
+        btnPlay.textContent = "↻ 重新发射";
+        btnEdit.style.display = "";
+        progressBar.classList.add("visible");
+
+        playParticles = preparePlaybackParticles(data);
+        playStartTime = performance.now();
+        if (rafId) cancelAnimationFrame(rafId);
+
+        const durationMs = (data.frames / data.fps) * 1000;
+        function tick(now) {
+          if (mode !== "play") return;
+          const elapsed = (now - playStartTime) % (durationMs + 450);
+          const frameFloat = Math.min(data.frames - 1, (elapsed / 1000) * data.fps);
+          renderPlayFrame(frameFloat, data);
+          rafId = requestAnimationFrame(tick);
+        }
+        rafId = requestAnimationFrame(tick);
+        setToast(`正在播放（${data.points.length} 个粒子，${data.frames} 帧 @ ${data.fps}fps），可随时点击「导出 JSON」。`, "ok");
+      }
+
+      function stopPlayback() {
+        mode = "draw";
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = null;
+        drawControls.style.display = "";
+        btnUndo.disabled = false;
+        btnClear.disabled = false;
+        btnPlay.textContent = "▶ 发射播放";
+        btnEdit.style.display = "none";
+        progressBar.classList.remove("visible");
+        renderDrawCanvas();
+        setToast("已返回绘制模式，可继续补充笔画或修改。");
+      }
+
+      function exportJson() {
+        const data = buildExportJson();
+        if (!data.points.length) {
+          setToast("画板为空，请先绘制图形后再导出 JSON。", "warn");
+          return;
+        }
+        const jsonText = JSON.stringify(data, null, 2);
+        const blob = new Blob([jsonText], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "firework.json";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setToast(`已导出 firework.json（${data.points.length} 个粒子，${data.width}×${data.height}@${data.fps}fps）。`, "ok");
+      }
+
+      // Built-in quick presets for one-click testing
+      function drawPresetHeart() {
+        stopPlayback();
+        strokes = [];
+        const pts = [];
+        const N = 64;
+        for (let i = 0; i <= N; i++) {
+          const t = (Math.PI * 2 * i) / N;
+          const hx = 16 * Math.pow(Math.sin(t), 3);
+          const hy = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
+          pts.push({ x: hx / 20, y: hy / 20 });
+        }
+        strokes.push({ color: "#FF5F91", size: 1.05, pts });
+        // Inner golden sparkle ring
+        const inner = [];
+        for (let i = 0; i <= 24; i++) {
+          const t = (Math.PI * 2 * i) / 24;
+          inner.push({ x: Math.cos(t) * 0.25, y: Math.sin(t) * 0.25 });
+        }
+        strokes.push({ color: "#FFD746", size: 0.85, pts: inner });
+        renderDrawCanvas();
+        setToast("已载入示例「♥ 爱心」烟花，可继续加画或直接点击「发射播放」。", "ok");
+      }
+
+      function drawPresetStar() {
+        stopPlayback();
+        strokes = [];
+        const pts = [];
+        const spikes = 5;
+        const outerR = 0.78;
+        const innerR = 0.34;
+        for (let i = 0; i <= spikes * 2; i++) {
+          const r = i % 2 === 0 ? outerR : innerR;
+          const angle = -Math.PI / 2 + (Math.PI * i) / spikes;
+          pts.push({ x: Math.cos(angle) * r, y: Math.sin(angle) * r });
+        }
+        strokes.push({ color: "#FFD746", size: 1.05, pts });
+        const ring = [];
+        for (let i = 0; i <= 36; i++) {
+          const angle = (Math.PI * 2 * i) / 36;
+          ring.push({ x: Math.cos(angle) * 0.88, y: Math.sin(angle) * 0.88 });
+        }
+        strokes.push({ color: "#46E1FF", size: 0.8, pts: ring });
+        renderDrawCanvas();
+        setToast("已载入示例「★ 星形」烟花，可继续加画或直接点击「发射播放」。", "ok");
+      }
+
+      btnUndo.addEventListener("click", () => {
+        if (strokes.length > 0) {
+          strokes.pop();
+          renderDrawCanvas();
+          setToast("已撤销上一笔。");
+        }
+      });
+
+      btnClear.addEventListener("click", () => {
+        strokes = [];
+        renderDrawCanvas();
+        setToast("画板已清空。");
+      });
+
+      btnPlay.addEventListener("click", startPlayback);
+      btnEdit.addEventListener("click", stopPlayback);
+      btnExport.addEventListener("click", exportJson);
+      document.getElementById("btnPresetHeart").addEventListener("click", drawPresetHeart);
+      document.getElementById("btnPresetStar").addEventListener("click", drawPresetStar);
+
+      // Init with a default heart preset so user can immediately click Play or Clear and draw
+      resizeCanvas();
+      drawPresetHeart();
+    })();
+  </script>
+</body>
+</html>
