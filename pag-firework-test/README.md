@@ -28,9 +28,39 @@ pag-firework-test/
 
 ---
 
-## 1. 目标机器需要安装哪些依赖
+## 0. Docker 方式（推荐：宿主机零依赖、零残留，macOS Apple Silicon / Intel / Linux 通用）
 
-分为 **首次编译期依赖**（编译一次 `libpag.a` 和 `pag_packer` 后即可打包复用）与 **日常运行期依赖**：
+只需本机安装 Docker，无需 Xcode、无需 Ninja、不在宿主机留任何 `libpag` 残留：
+
+```bash
+# 1. 拉取仓库分支
+git clone -b feat/pag-firework-test https://github.com/hcchc/test.git
+cd test/pag-firework-test
+
+# 2. 构建镜像（首次编译 libpag 约 8~12 分钟，之后永久缓存复用）
+docker build --platform linux/amd64 -t pag-firework .
+
+# 3. 转换网页导出的 firework.json -> 透明底 .pag（把你的 json 放在当前目录或 ~/Downloads）
+docker run --rm --platform linux/amd64 \
+  -v ~/Downloads:/data \
+  pag-firework \
+  --input /data/firework.json \
+  --output /data/firework.pag
+
+# 极速小体积模式（跳过预览图生成）
+docker run --rm --platform linux/amd64 \
+  -v ~/Downloads:/data \
+  pag-firework \
+  --input /data/firework.json \
+  --output /data/firework.pag \
+  --crf 25 --preset fast --bleed-px 2 --skip-verify
+```
+
+---
+
+## 1. 本地直接运行方式（非 Docker）
+
+> **macOS 提示**：`tools/build_tools.sh` 已支持在 macOS 上自动下载官方预编译通用包 `libpag_4.5.108_macOS_arm64_x86_64.zip`（9 MB），**无需编译 `libpag` 源码，也无需安装完整 Xcode 或 Ninja**，直接运行 `./tools/build_tools.sh` 约 3 秒即可完成。
 
 ### A. 日常运行期依赖（已具备 `tools/build/pag_packer` 二进制时）
 
@@ -39,9 +69,9 @@ pag-firework-test/
 | `python3` (>= 3.10) | 帧渲染与流程胶水 | `sudo apt-get install -y python3 python3-pip` | `brew install python` |
 | `Pillow` (PIL) | 生成 RGBA 帧与边缘外扩 | `pip3 install Pillow` | `pip3 install Pillow` |
 | `ffmpeg` (含 `libx264`) | 方案 A H.264+Alpha 编码 | `sudo apt-get install -y ffmpeg` | `brew install ffmpeg` |
-| `libEGL.so` / `libGLESv2.so` | `pag_smoke_verify` 离屏校验（可选） | 随 `libpag` SwiftShader 产出一同拷贝即可 | macOS 使用系统 OpenGL/SwiftShader |
+| `libEGL.so` / `libGLESv2.so` | `pag_smoke_verify` 离屏校验（可选） | `build_tools.sh` 已自动拷入 `tools/build/`（`$ORIGIN`） | 随官方 `libpag.framework` 自带 |
 
-### B. 首次编译期依赖（仅首次在机器上编译 `libpag` 和 `pag_packer` 需要）
+### B. 首次编译期依赖（仅 Linux 源码编译 `libpag` 需要）
 
 - **Ubuntu 24.04 / Debian**：
   ```bash
@@ -50,27 +80,18 @@ pag-firework-test/
   pip3 install Pillow
   # 另需 Node.js (>= 18) 与 npm，用于运行 libpag 的 depsync/build_pag
   ```
-- **macOS**：
-  ```bash
-  brew install node cmake ninja yasm git-lfs ffmpeg python
-  pip3 install Pillow
-  ```
 
 ### C. 首次构建 `libpag` 与原生工具
 
 ```bash
-# 1. 拉取并编译 Tencent/libpag（首次约 6~10 分钟，之后无需重复编译）
-git clone --depth 1 https://github.com/Tencent/libpag.git ~/libpag
-cd ~/libpag
-git lfs install
-./sync_deps.sh
-./linux/build_pag.sh   # Linux 与 macOS 通用（脚本自动判断 uname）
+# macOS（无需拉取 libpag 源码，3 秒完成）：
+./pag-firework-test/tools/build_tools.sh
 
-# 2. 编译 pag_packer 与 pag_smoke_verify（约 3 秒）
+# Linux（首次编译 libpag 约 6~10 分钟，之后可安全 rm -rf ~/libpag）：
+git clone --depth 1 https://github.com/Tencent/libpag.git ~/libpag
+cd ~/libpag && git lfs install && ./sync_deps.sh && ./linux/build_pag.sh
 LIBPAG_ROOT=~/libpag ./pag-firework-test/tools/build_tools.sh
 ```
-
-> 生产部署建议：将 `libpag` SwiftShader `.so`、`tools/build/pag_packer`、`tools/build/pag_smoke_verify` 以及 `python3 + Pillow + ffmpeg` 打包进 Docker 镜像，后续服务启动零编译成本。
 
 ---
 

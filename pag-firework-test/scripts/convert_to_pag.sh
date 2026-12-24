@@ -51,7 +51,8 @@ done
 if [[ -z "${OUT_PAG}" ]]; then
   OUT_PAG="${OUT_DIR}/firework.pag"
 else
-  OUT_DIR="$(cd "$(dirname "${OUT_PAG}")" 2>/dev/null && pwd || dirname "${OUT_PAG}")"
+  mkdir -p "$(dirname "${OUT_PAG}")"
+  OUT_DIR="$(cd "$(dirname "${OUT_PAG}")" && pwd)"
 fi
 
 if [[ ! -f "${INPUT_JSON}" ]]; then

@@ -1,0 +1,5 @@
+work/
+out/
+tools/build/
+tools/vendor/
+.git/
