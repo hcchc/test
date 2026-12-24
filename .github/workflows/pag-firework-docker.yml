@@ -1,0 +1,67 @@
+name: Build and Publish PAG Firework Docker Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Extra image tag (optional, e.g. v1.0.0)"
+        required: false
+        default: ""
+  push:
+    branches:
+      - main
+      - master
+      - feat/pag-firework-test
+    paths:
+      - "pag-firework-test/Dockerfile"
+      - "pag-firework-test/prebuilt/**"
+      - "pag-firework-test/scripts/**"
+      - "pag-firework-test/web/**"
+      - "pag-firework-test/input/**"
+      - ".github/workflows/pag-firework-docker.yml"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: meta
+        shell: bash
+        run: |
+          OWNER="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE="ghcr.io/${OWNER}/pag-firework"
+          SHORT_SHA="$(echo "${{ github.sha }}" | cut -c1-7)"
+          TAGS="${IMAGE}:latest,${IMAGE}:sha-${SHORT_SHA}"
+          if [ -n "${{ inputs.tag }}" ]; then
+            TAGS="${TAGS},${IMAGE}:${{ inputs.tag }}"
+          fi
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push linux/amd64 image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./pag-firework-test
+          file: ./pag-firework-test/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
