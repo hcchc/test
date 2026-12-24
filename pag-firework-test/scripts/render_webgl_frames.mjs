@@ -250,10 +250,21 @@ async function main() {
     }
     console.log(JSON.stringify(summary, null, 2));
   } finally {
-    if (cdp) cdp.close();
-    proc.kill('SIGKILL');
+    if (cdp) {
+      try { cdp.close(); } catch {}
+    }
     server.close();
-    fs.rmSync(userDataDir, { recursive: true, force: true });
+    await new Promise(resolve => {
+      if (proc.exitCode !== null || proc.killed) return resolve();
+      const timer = setTimeout(resolve, 1000);
+      proc.once('exit', () => { clearTimeout(timer); resolve(); });
+      try { proc.kill('SIGKILL'); } catch { clearTimeout(timer); resolve(); }
+    });
+    try {
+      fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 });
+    } catch {
+      // Ignore transient macOS APFS child-process cleanup race on temp profile dir
+    }
   }
 }
 
