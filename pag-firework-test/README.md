@@ -28,35 +28,33 @@ pag-firework-test/
 
 ---
 
-## 0. Linux 服务器生产 Docker 方式（推荐：已内置 Chrome WebGL2 + Node 22 + Noto 中文字体 + 预编译 `libpag`）
+## 0. Linux 服务器生产 Docker 方式（推荐：直接拉取现成镜像，免拉代码、免 `docker build`）
 
-仓库已内置预编译 Linux x64 工具包 `prebuilt/pag-tools-linux-x64.tar.gz`（15 MB），默认 `Dockerfile` 无需从源码编译 `libpag`，同时内置了无头 Google Chrome（WebGL2 SwiftShader）、Node.js 22 和 `fonts-noto-cjk` 中文字体，**无 GPU 的普通 Linux 服务器可直接跑新版 WebGL2 高清文字/图案/手绘烟花**（全量源码编译版见 `Dockerfile.source`）：
+镜像已由 GitHub Actions（[.github/workflows/pag-firework-docker.yml](../.github/workflows/pag-firework-docker.yml)）自动构建并发布到公开仓库 **`ghcr.io/hcchc/pag-firework:latest`**，内置无头 Google Chrome（WebGL2 SwiftShader）、Node.js 22、`fonts-noto-cjk` 中文字体、`ffmpeg` 及预编译 `libpag` 工具，**无 GPU 的普通 Linux 服务器可直接跑新版 WebGL2 高清文字/图案/手绘烟花**：
 
 ```bash
-# 1. 拉取分支
-git clone -b feat/pag-firework-test https://github.com/hcchc/test.git
-cd test/pag-firework-test
+# 1. 拉取现成生产镜像（公开镜像，免登录、免构建）
+docker pull ghcr.io/hcchc/pag-firework:latest
 
-# 2. 构建生产镜像（免 C++ 编译，约 1~2 分钟完成）
-docker build --platform linux/amd64 -t pag-firework:latest .
-
-# 3. 转换网页导出的 firework_webgl.json -> 透明底高清 .pag（Linux 生产务必加 --shm-size=1g）
-docker run --rm --platform linux/amd64 --shm-size=1g \
-  -v /path/to/data:/data \
-  pag-firework:latest \
+# 2. 转换网页导出的 firework_webgl.json -> 透明底高清 .pag（Linux 生产务必加 --shm-size=1g）
+docker run --rm --shm-size=1g \
+  -v /data/fireworks:/data \
+  ghcr.io/hcchc/pag-firework:latest \
   --input /data/firework_webgl.json \
   --output /data/firework_hd.pag \
   --crf 20 --preset fast --bleed-px 2 --skip-verify
 
-# 如需先用内置「新年快乐」720x1280 示例验证容器并输出校验报告 + 预览图：
-mkdir -p ./out_test
-docker run --rm --platform linux/amd64 --shm-size=1g \
-  -v "$(pwd)/out_test:/data" \
-  pag-firework:latest \
+# 3. 冒烟自检（可选：直接用内置「新年快乐」720x1280 示例验证服务器并输出报告与预览图）
+mkdir -p ./out_check
+docker run --rm --shm-size=1g \
+  -v "$(pwd)/out_check:/data" \
+  ghcr.io/hcchc/pag-firework:latest \
   --input /app/input/webgl_happy_new_year.json \
   --output /data/firework_webgl_hd.pag \
   --crf 20 --preset fast --bleed-px 2
 ```
+
+> **如需自行本地构建镜像**（例如定制脚本后不走 CI）：仓库已内置预编译工具包 `prebuilt/pag-tools-linux-x64.tar.gz`（15 MB），执行 `docker build --platform linux/amd64 -t pag-firework:latest .` 即可免 C++ 编译构建（全量从 `Tencent/libpag` 源码编译版见 `Dockerfile.source`）。
 
 ---
 
