@@ -199,7 +199,11 @@ async function main() {
       color: { r: 0, g: 0, b: 0, a: 0 },
     });
 
-    const pageFile = config.renderer === 'makegame' ? 'makegame.html' : 'index.html';
+    const pageFile = config.renderer === 'lantern-bay'
+      ? 'lantern-bay.html'
+      : config.renderer === 'makegame'
+        ? 'makegame.html'
+        : 'index.html';
     const loaded = cdp.waitForEvent('Page.loadEventFired', 20000);
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/${pageFile}?headless=1` });
     await loaded;
@@ -233,7 +237,7 @@ async function main() {
     const summary = {
       mode: 'webgl2_hdr_bloom',
       renderer: config.renderer || 'default',
-      kind: config.kind || 'text',
+      kind: config.kind || (config.renderer === 'lantern-bay' ? 'particles' : 'text'),
       text: config.text || null,
       shape: config.shape || null,
       width,

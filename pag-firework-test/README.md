@@ -22,14 +22,16 @@
     ├── web/
     │   ├── index.html                      # 直播间高清烟花制作器（写字/图案/手绘 + 发射预览 + 导出 JSON + ?headless=1 透明采帧）
     │   ├── makegame.html                   # 忠实复刻 makegame.store/games/fireworks/（7个技巧开关/WebAudio声效/城市夜景/自动连发）+ 导出透明 PAG JSON
+    │   ├── lantern-bay.html                # 「花火绘 · Lantern Bay」原创独立创意烟花工坊（海湾水面倒影/画笔/直线/圆环/印章/文字/本地图片采样/橡皮擦/对称/3种笔刷/彩虹色板/本地收藏/自动燃放 + 透明 PAG JSON 导出）
     │   └── LICENSE.fireworks-playground.txt # MIT 开源协议声明
     ├── input/
     │   ├── webgl_happy_new_year.json       # WebGL2 720×1280 5秒「新年快乐」+ 陪衬礼花示例
     │   ├── makegame_sample.json            # makegame.html 导出格式示例（renderer: "makegame" + 7项技巧配置）
+    │   ├── lantern_bay_sample.json         # lantern-bay.html 导出格式示例（renderer: "lantern-bay"，6重对称发光雪花+鎏金星心+彩虹外环）
     │   ├── drawn_heart_sample.json         # 旧版 Pillow 手绘爱心 JSON 示例（兼容保留）
     │   └── firework.json                   # 默认测试配置
     ├── scripts/
-    │   ├── render_webgl_frames.mjs         # 零依赖 Node 22 无头 Chrome CDP 采帧器（按 renderer 自动路由 makegame.html / index.html）
+    │   ├── render_webgl_frames.mjs         # 零依赖 Node 22 无头 Chrome CDP 采帧器（按 renderer 自动路由 lantern-bay.html / makegame.html / index.html）
     │   ├── render_frames.py                # 备用 Python Pillow 透明帧生成器（兼容旧版 JSON）
     │   ├── encode_h264_alpha.py            # 横竖屏自适应 RGB+Alpha 分屏 + 边缘外扩 + H.264 Level 4.2 编码
     │   ├── convert_to_pag.sh               # 一键入口：自动识别 webgl2/pillow -> 编码 .pag -> libpag 冒烟校验
@@ -42,6 +44,7 @@
     └── out/
         ├── firework_webgl_hd.pag           # 已验证 720×1280 5秒高清透明底「新年快乐」.pag 产物（web/index.html）
         ├── firework_makegame.pag           # 已验证 720×1280 5秒透明底「烟花秀」.pag 产物（web/makegame.html）
+        ├── firework_lantern_bay.pag        # 已验证 720×1280 5秒透明底「发光雪花」.pag 产物（web/lantern-bay.html）
         ├── report.json                     # 最新 libpag 离屏冒烟与透明底审计报告
         ├── preview_black.png               # 0/50/100% 黑底叠加三联抽检图
         ├── preview_white.png               # 0/50/100% 白底叠加三联抽检图
@@ -85,16 +88,18 @@ docker run --rm --shm-size=1g \
 
 ### 步骤 1：在网页中创作烟花并导出 JSON
 
-本仓库提供两套完全独立的零依赖离线网页，双击打开或起静态服务访问即可：
+本仓库提供三套完全独立的零依赖离线网页，双击打开或起静态服务访问即可：
 ```bash
 python3 -m http.server 8080 -d pag-firework-test/web
 # 直播间制作器：http://localhost:8080/index.html
 # 原版体验复刻：http://localhost:8080/makegame.html
+# 花火绘工坊：  http://localhost:8080/lantern-bay.html
 ```
 - **`web/index.html`（直播间高清烟花制作器）**：专注透明底 `.pag` 创作，支持 **写字（1~8 字）/ 7 种图案 / 手绘**、6 种金属焰色、直播间陪衬礼花开关，点击右上角 **⬇ 导出 JSON** 保存 `firework_webgl.json`。
 - **`web/makegame.html`（`makegame.store/games/fireworks/` 忠实复刻 + JSON 导出）**：完整保留原版体验——可折叠毛玻璃底栏、**写字 / 7 种图案 / 手绘（0.7s 自动发射 + 清空手绘）**、6 种焰色、**7 个技巧独立开关（1 物理 / 2 拖尾 / 3 HDR / 4 泛光 / 5 颜色 / 6 层次 / 7 环境）**、WebAudio 合成烟花爆破与城市回声、自动连发及点击夜空发射；点击右上角 **⬇ 导出 JSON** 保存 `firework_makegame.json`（带有 `"renderer": "makegame"` 与当前 `phys/trail/hdr/bloom/color/sub` 技巧开关，自动设 `env: 0` 输出透明底）。
+- **`web/lantern-bay.html`（花火绘 · Lantern Bay 创意烟花工坊 + JSON 导出）**：100% 原创零依赖 WebGL2 HDR+Bloom 海湾烟花创作工坊——内置海湾暮色夜空、远岸灯火剪影与实时水波烟花倒影；开屏预置「6 重对称发光雪花 + 鎏金星心 + 彩虹外环」示例，支持 **画笔 / 直线 / 圆环 / 4 种印章（爱心/星星/樱花/皇冠）/ 文字落点 / 本地图片零上传采样 / 橡皮擦**、**5 档对称（关/镜像/4重/6重/8重）**、**3 种笔刷（星尘/闪星/金柳）**、**3 档粗细**、**7 色 + 彩虹色板**、**撤销/重做/localStorage 16 幅收藏**、**单次预览 / 自动燃放（轮播收藏+点夜空加放）** 与 WebAudio 音效；点击右上角 **⬇ 导出 JSON** 保存 `firework_lantern_bay.json`（`"renderer": "lantern-bay"`，归一化颗粒坐标与笔刷样式，上限 900 粒子）。
 
-`render_webgl_frames.mjs` 会根据 JSON 中的 `renderer` 字段自动路由：`"renderer": "makegame"` 驱动 `web/makegame.html?headless=1`，其余默认驱动 `web/index.html?headless=1`。
+`render_webgl_frames.mjs` 会根据 JSON 中的 `renderer` 字段自动路由：`"renderer": "lantern-bay"` 驱动 `web/lantern-bay.html?headless=1`，`"renderer": "makegame"` 驱动 `web/makegame.html?headless=1`，其余默认驱动 `web/index.html?headless=1`。
 
 ### 步骤 2：转换为透明底 `.pag`
 
