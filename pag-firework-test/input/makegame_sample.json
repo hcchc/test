@@ -1,0 +1,23 @@
+{
+  "version": 2,
+  "engine": "webgl2",
+  "renderer": "makegame",
+  "width": 720,
+  "height": 1280,
+  "fps": 30,
+  "frames": 150,
+  "seed": 42,
+  "kind": "text",
+  "text": "烟花秀",
+  "color": "mix",
+  "companion_shells": true,
+  "techniques": {
+    "phys": 1,
+    "trail": 1,
+    "hdr": 1,
+    "bloom": 1,
+    "color": 1,
+    "sub": 1,
+    "env": 0
+  }
+}

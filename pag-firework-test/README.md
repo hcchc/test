@@ -20,14 +20,16 @@
     ├── prebuilt/
     │   └── pag-tools-linux-x64.tar.gz      # 预编译 Linux x64 工具包（15 MB，含 pag_packer/pag_smoke_verify/SwiftShader）
     ├── web/
-    │   ├── index.html                      # WebGL2 高清烟花网页（写字/图案/手绘 + 发射预览 + 导出 JSON + ?headless=1 透明采帧）
+    │   ├── index.html                      # 直播间高清烟花制作器（写字/图案/手绘 + 发射预览 + 导出 JSON + ?headless=1 透明采帧）
+    │   ├── makegame.html                   # 忠实复刻 makegame.store/games/fireworks/（7个技巧开关/WebAudio声效/城市夜景/自动连发）+ 导出透明 PAG JSON
     │   └── LICENSE.fireworks-playground.txt # MIT 开源协议声明
     ├── input/
     │   ├── webgl_happy_new_year.json       # WebGL2 720×1280 5秒「新年快乐」+ 陪衬礼花示例
+    │   ├── makegame_sample.json            # makegame.html 导出格式示例（renderer: "makegame" + 7项技巧配置）
     │   ├── drawn_heart_sample.json         # 旧版 Pillow 手绘爱心 JSON 示例（兼容保留）
     │   └── firework.json                   # 默认测试配置
     ├── scripts/
-    │   ├── render_webgl_frames.mjs         # 零依赖 Node 22 无头 Chrome CDP 采帧器（驱动 web/index.html?headless=1）
+    │   ├── render_webgl_frames.mjs         # 零依赖 Node 22 无头 Chrome CDP 采帧器（按 renderer 自动路由 makegame.html / index.html）
     │   ├── render_frames.py                # 备用 Python Pillow 透明帧生成器（兼容旧版 JSON）
     │   ├── encode_h264_alpha.py            # 横竖屏自适应 RGB+Alpha 分屏 + 边缘外扩 + H.264 Level 4.2 编码
     │   ├── convert_to_pag.sh               # 一键入口：自动识别 webgl2/pillow -> 编码 .pag -> libpag 冒烟校验
@@ -38,7 +40,8 @@
     │   ├── CMakeLists.txt
     │   └── build_tools.sh                  # macOS 自动拉官方 9 MB 预编译通用包 / Linux 链接 libpag.a
     └── out/
-        ├── firework_webgl_hd.pag           # 已验证 720×1280 5秒高清透明底「新年快乐」.pag 产物
+        ├── firework_webgl_hd.pag           # 已验证 720×1280 5秒高清透明底「新年快乐」.pag 产物（web/index.html）
+        ├── firework_makegame.pag           # 已验证 720×1280 5秒透明底「烟花秀」.pag 产物（web/makegame.html）
         ├── report.json                     # 最新 libpag 离屏冒烟与透明底审计报告
         ├── preview_black.png               # 0/50/100% 黑底叠加三联抽检图
         ├── preview_white.png               # 0/50/100% 白底叠加三联抽检图
@@ -82,17 +85,16 @@ docker run --rm --shm-size=1g \
 
 ### 步骤 1：在网页中创作烟花并导出 JSON
 
-直接双击打开 `web/index.html`（离线零依赖），或起静态服务访问：
+本仓库提供两套完全独立的零依赖离线网页，双击打开或起静态服务访问即可：
 ```bash
 python3 -m http.server 8080 -d pag-firework-test/web
-# 浏览器打开 http://localhost:8080
+# 直播间制作器：http://localhost:8080/index.html
+# 原版体验复刻：http://localhost:8080/makegame.html
 ```
-1. 选择创作模式：
-   - **写字**：输入 1~8 个字（如「新年快乐」「谢谢榜一大哥」）。
-   - **图案**：内置 7 种造型（爱心 / 星星 / 笑脸 / 光环 / 水滴 / 小鱼 / 波浪）。
-   - **手绘**：在夜空画布上自由绘制（停笔 0.7 秒自动试放）。
-2. 选择 **焰色**（随机 / 锶红 `Sr` / 钡绿 `Ba` / 铜蓝 `Cu` / 钠金 `Na` / 紫 `Sr+Cu`）与 **直播间陪衬礼花** 开关。
-3. 点击 **▶ 发射播放** 预览 HDR+Bloom 效果，满意后点击右上角 **⬇ 导出 JSON**，保存 `firework_webgl.json`（包含 `"engine": "webgl2"`、分辨率、帧率、时长与创作数据）。
+- **`web/index.html`（直播间高清烟花制作器）**：专注透明底 `.pag` 创作，支持 **写字（1~8 字）/ 7 种图案 / 手绘**、6 种金属焰色、直播间陪衬礼花开关，点击右上角 **⬇ 导出 JSON** 保存 `firework_webgl.json`。
+- **`web/makegame.html`（`makegame.store/games/fireworks/` 忠实复刻 + JSON 导出）**：完整保留原版体验——可折叠毛玻璃底栏、**写字 / 7 种图案 / 手绘（0.7s 自动发射 + 清空手绘）**、6 种焰色、**7 个技巧独立开关（1 物理 / 2 拖尾 / 3 HDR / 4 泛光 / 5 颜色 / 6 层次 / 7 环境）**、WebAudio 合成烟花爆破与城市回声、自动连发及点击夜空发射；点击右上角 **⬇ 导出 JSON** 保存 `firework_makegame.json`（带有 `"renderer": "makegame"` 与当前 `phys/trail/hdr/bloom/color/sub` 技巧开关，自动设 `env: 0` 输出透明底）。
+
+`render_webgl_frames.mjs` 会根据 JSON 中的 `renderer` 字段自动路由：`"renderer": "makegame"` 驱动 `web/makegame.html?headless=1`，其余默认驱动 `web/index.html?headless=1`。
 
 ### 步骤 2：转换为透明底 `.pag`
 

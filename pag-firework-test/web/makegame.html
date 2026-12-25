@@ -1,0 +1,1065 @@
+<!doctype html>
+<html lang="zh-CN">
+<!--
+  放一场烟花 (Makegame Replica + Transparent PAG JSON Export)
+  Faithfully adapted from iamaddy/fireworks-playground (MIT License, see LICENSE.fireworks-playground.txt)
+  - Interactive mode: Full original experience (写字 / 7种图案 / 手绘 / 6种焰色 / 7个技巧开关 / WebAudio 合成声效 / 城市剪影与硝烟) + 导出 JSON
+  - Headless mode (?headless=1): Deterministic mulberry32 PRNG + pure transparent straight-RGBA WebGL2 output for .pag conversion
+-->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="在夜空里放烟花：写字、选图案或手绘造型，逐个开关游戏烟花的 7 个技巧，并支持导出透明底 PAG 配置 JSON。">
+<style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px system-ui,sans-serif}[hidden]{display:none!important}</style>
+<title>放一场烟花</title>
+<style>
+/* Layout: one-screen night sky (WebGL canvas) with a glass control sheet docked at the bottom; single dark look by choice (it is a night sky). */
+:root {
+  --night: #070912;
+  --sheet: rgba(11, 13, 24, 0.82);
+  --sheet-edge: rgba(255, 210, 130, 0.16);
+  --ink: #f4efe4;
+  --mute: #9d99ad;
+  --gold: #ffc85f;
+  --gold-soft: rgba(255, 200, 95, 0.14);
+  --plain: #ff8f86;
+  --chip: rgba(255, 255, 255, 0.06);
+  --display: "ZCOOL XiaoWei", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", "STSong", serif;
+  --body: "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", "WenQuanYi Zen Hei", "Microsoft YaHei", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+body { background: var(--night); color: var(--ink); font-family: var(--body); overflow: hidden; -webkit-tap-highlight-color: transparent; }
+body.headless { background: transparent !important; }
+body.headless .top, body.headless .sheet, body.headless .toast-pop, body.headless #ink { display: none !important; }
+body.headless #sky { position: fixed; left: 0; top: 0; width: auto; height: auto; }
+#sky, #ink { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+#ink { pointer-events: none; }
+
+.top {
+  position: fixed; inset: 0 0 auto 0; z-index: 3; pointer-events: none;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 14px);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.brand { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.brand h1 { margin: 0; font-family: var(--display); font-weight: 400; font-size: 26px; letter-spacing: 0.06em; color: var(--ink); text-shadow: 0 0 18px rgba(255, 190, 90, 0.35); }
+.count { font-family: var(--mono); font-size: 11px; color: var(--mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.top-actions { display: flex; align-items: center; gap: 8px; pointer-events: auto; }
+
+.btn {
+  font: 500 13px/1 var(--body); color: var(--ink); background: var(--chip);
+  border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 999px; padding: 9px 14px; cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.btn:hover { border-color: rgba(255, 210, 130, 0.45); }
+.btn:focus-visible, .chip:focus-visible, input:focus-visible, .tab:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.btn.go { background: var(--gold); color: #1a1206; border-color: var(--gold); font-weight: 700; padding: 10px 18px; }
+.btn.export { background: rgba(45, 212, 145, 0.16); color: #7ef7c4; border-color: rgba(74, 222, 160, 0.45); font-weight: 600; }
+.btn.export:hover { border-color: rgba(126, 247, 196, 0.78); background: rgba(45, 212, 145, 0.24); }
+
+.toast-pop {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 58px);
+  right: max(16px, env(safe-area-inset-right, 0px));
+  z-index: 4;
+  max-width: min(360px, calc(100vw - 32px));
+  background: rgba(11, 16, 28, 0.9);
+  border: 1px solid rgba(126, 247, 196, 0.4);
+  color: #b9fae0;
+  border-radius: 12px;
+  padding: 9px 14px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
+  transition: opacity .2s ease, transform .2s ease;
+}
+.toast-pop.show { opacity: 1; transform: translateY(0); }
+.toast-pop.warn { border-color: rgba(255, 143, 134, 0.5); color: #ffb3ac; }
+
+.sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 3;
+  padding-left: max(12px, env(safe-area-inset-left, 0px)); padding-right: max(12px, env(safe-area-inset-right, 0px));
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  pointer-events: none;
+}
+.card {
+  pointer-events: auto; max-width: 560px; margin: 0 auto; background: var(--sheet);
+  border: 1px solid var(--sheet-edge); border-radius: 20px; padding: 12px 14px 14px;
+  backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  display: grid; gap: 12px;
+}
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.tabs { display: flex; gap: 4px; background: rgba(255,255,255,0.05); border-radius: 12px; padding: 3px; }
+.tab { flex: 1; font: 700 14px/1 var(--body); color: var(--mute); background: none; border: 0; border-radius: 9px; padding: 9px 0; cursor: pointer; }
+.tab[aria-selected="true"] { background: var(--gold-soft); color: var(--gold); }
+.pane[hidden] { display: none !important; }
+.field { flex: 1; min-width: 0; display: flex; gap: 8px; }
+input[type=text] {
+  flex: 1; min-width: 0; font: 700 17px/1 var(--body); color: var(--ink); background: rgba(0,0,0,0.35);
+  border: 1px solid rgba(255,255,255,0.14); border-radius: 12px; padding: 11px 12px;
+}
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip {
+  font: 500 13px/1 var(--body); color: var(--ink); background: var(--chip); border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 999px; padding: 8px 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+}
+.chip .sw { width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 8px currentColor; }
+.chip .el { font-family: var(--mono); font-size: 11px; color: var(--mute); }
+.chip[aria-pressed="true"] { border-color: var(--gold); background: var(--gold-soft); }
+.hint { font-size: 13px; color: var(--mute); line-height: 1.5; }
+.label { font-size: 11px; letter-spacing: 0.12em; color: var(--mute); text-transform: uppercase; white-space: nowrap; }
+
+.steps { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; }
+.step {
+  font: 700 12px/1.15 var(--body); color: var(--mute); background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 10px; padding: 7px 0 6px; cursor: pointer; display: grid; justify-items: center; gap: 3px; min-width: 0;
+}
+.step b { font-family: var(--mono); font-weight: 500; font-size: 10px; opacity: .8; }
+.step[aria-pressed="true"] { color: var(--gold); border-color: rgba(255,200,95,0.55); background: var(--gold-soft); }
+.step:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.explain { font-size: 12.5px; color: var(--mute); min-height: 1.5em; line-height: 1.5; }
+.explain strong { color: var(--ink); font-weight: 700; }
+.mode { font-weight: 700; font-size: 12px; padding: 3px 8px; border-radius: 6px; }
+.mode.real { color: var(--gold); background: var(--gold-soft); }
+.mode.plain { color: var(--plain); background: rgba(255,143,134,0.12); }
+.mode.mixed { color: var(--ink); background: rgba(255,255,255,0.08); }
+.spacer { flex: 1; }
+.toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--mute); cursor: pointer; user-select: none; }
+.toggle input { accent-color: var(--gold); width: 16px; height: 16px; }
+.collapsed .body { display: none; }
+.fold { background: none; border: 0; color: var(--mute); font: 500 12px var(--body); cursor: pointer; padding: 4px 2px; }
+.nogl { position: fixed; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; color: var(--mute); }
+@media (max-width: 380px) { .step { font-size: 11px; } .brand h1 { font-size: 22px; } .btn { padding: 8px 11px; font-size: 12px; } }
+</style>
+</head>
+<body>
+
+<canvas id="sky" aria-label="夜空：点击任意位置放烟花"></canvas>
+<canvas id="ink" aria-hidden="true"></canvas>
+
+<header class="top">
+  <div class="brand"><h1>放一场烟花</h1><span class="count" id="count">粒子 0</span></div>
+  <div class="top-actions">
+    <button class="btn" id="sound" type="button" aria-pressed="true">声音 开</button>
+    <button class="btn export" id="btnExport" type="button">⬇ 导出 JSON</button>
+  </div>
+</header>
+<div class="toast-pop" id="exportToast" role="status" aria-live="polite"></div>
+
+<div class="sheet" id="sheet">
+  <div class="card" id="card">
+    <div class="row">
+      <div class="tabs" role="tablist" style="flex:1">
+        <button class="tab" role="tab" id="tab-text" aria-selected="true" data-pane="p-text">写字</button>
+        <button class="tab" role="tab" id="tab-shape" aria-selected="false" data-pane="p-shape">图案</button>
+        <button class="tab" role="tab" id="tab-draw" aria-selected="false" data-pane="p-draw">手绘</button>
+      </div>
+      <button class="fold" id="fold" type="button" aria-expanded="true">收起</button>
+    </div>
+    <div class="body" style="display:grid;gap:12px">
+      <div class="pane" id="p-text">
+        <form class="field" id="textForm">
+          <input type="text" id="txt" maxlength="8" value="新年快乐" aria-label="烟花文字，最多 8 个字" autocomplete="off">
+          <button class="btn go" type="submit">发射</button>
+        </form>
+      </div>
+      <div class="pane" id="p-shape" hidden>
+        <div class="chips" id="shapes">
+          <button class="chip" data-shape="heart" aria-pressed="true" type="button">爱心</button>
+          <button class="chip" data-shape="star" aria-pressed="false" type="button">星星</button>
+          <button class="chip" data-shape="smile" aria-pressed="false" type="button">笑脸</button>
+          <button class="chip" data-shape="ring" aria-pressed="false" type="button">光环</button>
+          <button class="chip" data-shape="drop" aria-pressed="false" type="button">水滴</button>
+          <button class="chip" data-shape="fish" aria-pressed="false" type="button">小鱼</button>
+          <button class="chip" data-shape="wave" aria-pressed="false" type="button">波浪</button>
+        </div>
+      </div>
+      <div class="pane" id="p-draw" hidden>
+        <div class="row">
+          <p class="hint" style="margin:0;flex:1;min-width:180px">在夜空里画几笔，停笔 0.7 秒后自动发射；烟花在你画的位置炸开。</p>
+          <button class="btn" id="btnClearDraw" type="button">清空手绘</button>
+        </div>
+      </div>
+
+      <div class="row">
+        <span class="label">颜色</span>
+        <div class="chips" id="colors">
+          <button class="chip" data-col="mix" aria-pressed="true" type="button">随机</button>
+          <button class="chip" data-col="Sr" aria-pressed="false" type="button"><i class="sw" style="color:#ff4a3d;background:#ff4a3d"></i>红<span class="el">Sr</span></button>
+          <button class="chip" data-col="Ba" aria-pressed="false" type="button"><i class="sw" style="color:#7dff6a;background:#7dff6a"></i>绿<span class="el">Ba</span></button>
+          <button class="chip" data-col="Cu" aria-pressed="false" type="button"><i class="sw" style="color:#6c9bff;background:#6c9bff"></i>蓝<span class="el">Cu</span></button>
+          <button class="chip" data-col="Na" aria-pressed="false" type="button"><i class="sw" style="color:#ffbf55;background:#ffbf55"></i>金<span class="el">Na</span></button>
+          <button class="chip" data-col="SrCu" aria-pressed="false" type="button"><i class="sw" style="color:#c46bff;background:#c46bff"></i>紫<span class="el">Sr+Cu</span></button>
+        </div>
+      </div>
+
+      <div style="display:grid;gap:7px">
+        <div class="row">
+          <span class="label">7 个技巧</span>
+          <span class="mode real" id="modeTag">真实做法</span>
+          <span class="spacer"></span>
+          <button class="btn" id="allOn" type="button">全开</button>
+          <button class="btn" id="allOff" type="button">全关</button>
+        </div>
+        <div class="steps" id="steps"></div>
+        <div class="explain" id="explain">点任意一个技巧把它关掉，看看烟花少了什么。全关就是“普通做法”。</div>
+      </div>
+
+      <div class="row">
+        <label class="toggle"><input type="checkbox" id="auto" checked> 自动连发</label>
+        <span class="spacer"></span>
+        <span class="hint">点夜空任意处也能放</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+
+const URL_PARAMS = new URLSearchParams(location.search);
+const IS_HEADLESS = URL_PARAMS.get('headless') === '1';
+if (IS_HEADLESS) document.body.classList.add('headless');
+
+// Deterministic PRNG (mulberry32) used in headless PAG export mode
+let randFn = () => Math.random();
+function setSeed(seed) {
+  let a = (seed >>> 0) || 42;
+  randFn = () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ------------------------------------------------------------------ 参数
+const STEPS = [
+  ['phys',  '物理', '空气阻力让火星急刹车，重力再往下拽：先撑圆，再下垂。关掉后火星匀速直线飞，像吹气球。'],
+  ['trail', '拖尾', '不只画火星现在的位置，还画出它过去零点几秒的轨迹，点才会变成线。'],
+  ['hdr',   'HDR',  '屏幕最亮是 1，烟花核心要亮十几倍，光叠光越叠越亮。关掉后亮度被截在 1。'],
+  ['bloom', '泛光', '把超亮的部分层层模糊再叠回去，光就溢出来了。'],
+  ['color', '颜色', '锶红、钡绿、铜蓝、钠金；每颗火星从白热到本色，再冷却成暗红、闪烁熄灭。关掉后是纯色方块点。'],
+  ['sub',   '层次', '火星熄灭时再触发新爆炸：分裂、垂柳、闪光、升空火星。关掉后只剩一种花型。'],
+  ['env',   '环境', '城市剪影、被照亮的硝烟、天空泛色、镜头震动；声音按距离晚到，还带城市回声。'],
+];
+const T = { phys: 1, trail: 1, hdr: 1, bloom: 1, color: 1, sub: 1, env: IS_HEADLESS ? 0 : 1 };
+const ELEM = { Sr: [1.0, 0.12, 0.06], Ba: [0.28, 1.0, 0.2], Cu: [0.14, 0.34, 1.0], Na: [1.0, 0.6, 0.16],
+               Mg: [0.92, 0.94, 1.0], Ca: [1.0, 0.4, 0.07], SrCu: [0.72, 0.2, 1.0] };
+const MIXABLE = ['Sr', 'Ba', 'Cu', 'Na', 'SrCu', 'Ca'];
+const reduceMotion = !IS_HEADLESS && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ------------------------------------------------------------------ WebGL
+const sky = document.getElementById('sky');
+const gl = sky.getContext('webgl2', {
+  antialias: false,
+  alpha: IS_HEADLESS,
+  premultipliedAlpha: false,
+  preserveDrawingBuffer: IS_HEADLESS,
+});
+if (!gl) {
+  document.body.insertAdjacentHTML('beforeend', '<div class="nogl">这个浏览器不支持 WebGL2，烟花放不出来。<br>换用最新版 Chrome、Safari 或 Edge 再试。</div>');
+  return;
+}
+const floatOK = !!gl.getExtension('EXT_color_buffer_float');
+gl.getExtension('EXT_float_blend');
+const ENC = floatOK ? 1.0 : 1 / 10;   // 无浮点缓冲时压缩存储
+
+function sh(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function prog(vs, fs) {
+  const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const nm = gl.getActiveUniform(p, i).name.replace(/\[0\]$/, ''); u[nm] = gl.getUniformLocation(p, nm); }
+  return { p, u };
+}
+
+const SAMPLES = 9;   // 每颗火星的拖尾采样数
+const PVS = `#version 300 es
+precision highp float;
+layout(location=0) in vec4 a0; // ox oy vx vy (终点 for rocket)
+layout(location=1) in vec4 a1; // t0 life k g
+layout(location=2) in vec4 a2; // r g b trailMul
+layout(location=3) in vec4 a3; // seed strobe size mode
+uniform float uTime, uPhys, uTrail, uHDR, uColor, uPx, uWorldW, uEnc;
+out vec3 vCol; out float vSq;
+float h1(float n){ return fract(sin(n) * 43758.5453); }
+vec2 posAt(float tau){
+  vec2 o = a0.xy, v = a0.zw; float k = a1.z, g = a1.w * 90.0, life = a1.y;
+  if (a3.w > 0.5 && a3.w < 1.5) { // 升空
+    float u = clamp(tau / life, 0., 1.); float e = 1. - (1. - u) * (1. - u);
+    return mix(o, v, e) + vec2(sin(tau * 26. + a3.x * 9.) * 1.3, 0.);
+  }
+  if (a3.w > 1.5) return o;        // 闪光
+  if (uPhys > 0.5) { float e = exp(-k * tau); float f = (1. - e) / k; return o + v * f + vec2(0., g) * (tau - f) / k; }
+  return o + v / k * (tau / life);
+}
+void cull(){ gl_Position = vec4(2., 2., 0., 1.); gl_PointSize = 0.; vCol = vec3(0.); vSq = 0.; }
+void main(){
+  int j = gl_VertexID;
+  float life = a1.y, age0 = uTime - a1.x;
+  if (age0 < 0. || age0 > life) { cull(); return; }
+  bool flash = a3.w > 1.5;
+  if (j > 0 && (uTrail < 0.5 || a2.w <= 0. || flash)) { cull(); return; }
+  float tau = max(age0 - float(j) * 0.024 * a2.w, 0.0);
+  if (j > 0 && age0 - float(j) * 0.024 * a2.w < 0.) { cull(); return; }
+  vec2 p = posAt(tau);
+  float u0 = age0 / life;
+  vec3 base = a2.rgb, c; float I;
+  if (flash) {
+    if (uColor < 0.5) { cull(); return; }
+    I = 8.0 * exp(-age0 / 0.04) + 0.5 * exp(-age0 / 0.18); c = mix(vec3(1.), base, 0.35);
+  } else if (uColor > 0.5) {
+    float hot = 1. - smoothstep(0., 0.17, u0);
+    vec3 ember = vec3(1.0, 0.27, 0.05) * 0.45;
+    c = mix(base, ember, smoothstep(0.55, 0.97, u0));
+    c = mix(c, vec3(1., 0.94, 0.84) * 1.5, hot);
+    I = (1.0 + 3.0 * hot) * (1. - smoothstep(0.78, 1.0, u0));
+    float fl = h1(a3.x * 91.7 + floor(uTime * 18.));
+    if (u0 > 0.5 && fl < 0.35) I *= 0.25;
+    if (a3.y > 0.5 && u0 > 0.22) { float s = h1(a3.x * 13.1 + floor(uTime * 15.)); I *= s < 0.55 ? 0.03 : 3.0; c = mix(c, vec3(1.), 0.7); }
+    if (a3.w > 0.5) { I = 1.4 * (1. - 0.3 * u0); c = base; }
+  } else {
+    c = floor(base / max(max(base.r, base.g), base.b) + 0.45); I = 1.0;
+  }
+  float fade = j == 0 ? 1.0 : 0.55 * pow(1. - float(j) / float(${SAMPLES}), 1.5);
+  I *= fade;
+  I *= uHDR > 0.5 ? 2.0 : 0.85;
+  if (uHDR < 0.5) I = min(I, 1.0);
+  float sz = a3.z * uPx * (j == 0 ? 1.0 : 0.8);
+  if (flash) sz = a3.z * uPx * (1.0 + age0 * 1.2);
+  vSq = uColor > 0.5 ? 0. : 1.;
+  if (vSq > 0.5) sz = max(2.6 * uPx, 3.0);
+  gl_PointSize = clamp(sz, 1.5, 256.);
+  vCol = c * I * uEnc;
+  gl_Position = vec4(p.x / uWorldW * 2. - 1., 1. - p.y / 1000. * 2., 0., 1.);
+}`;
+const PFS = `#version 300 es
+precision mediump float;
+in vec3 vCol; in float vSq; out vec4 o;
+void main(){
+  vec2 q = gl_PointCoord * 2. - 1.; float r2 = dot(q, q);
+  float a = vSq > 0.5 ? 1. : exp(-r2 * 3.2) * step(r2, 1.);
+  o = vec4(vCol * a, 1.);
+}`;
+const FSV = `#version 300 es
+out vec2 vUv; void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); vUv = p; gl_Position = vec4(p * 2. - 1., 0., 1.); }`;
+const DOWN = `#version 300 es
+precision mediump float; in vec2 vUv; uniform sampler2D uT; uniform vec2 uTex; out vec4 o;
+void main(){ vec3 s = texture(uT, vUv + uTex * vec2(-1,-1)).rgb + texture(uT, vUv + uTex * vec2(1,-1)).rgb
+  + texture(uT, vUv + uTex * vec2(-1,1)).rgb + texture(uT, vUv + uTex * vec2(1,1)).rgb; o = vec4(s * 0.25, 1.); }`;
+const UP = `#version 300 es
+precision mediump float; in vec2 vUv; uniform sampler2D uT; uniform vec2 uTex; out vec4 o;
+void main(){ vec3 s = texture(uT, vUv).rgb * 4.;
+  s += (texture(uT, vUv + uTex * vec2(1,0)).rgb + texture(uT, vUv - uTex * vec2(1,0)).rgb + texture(uT, vUv + uTex * vec2(0,1)).rgb + texture(uT, vUv - uTex * vec2(0,1)).rgb) * 2.;
+  s += texture(uT, vUv + uTex).rgb + texture(uT, vUv - uTex).rgb + texture(uT, vUv + uTex * vec2(1,-1)).rgb + texture(uT, vUv + uTex * vec2(-1,1)).rgb;
+  o = vec4(s / 16., 1.); }`;
+const NB = 12;
+const COMP = `#version 300 es
+precision highp float;
+in vec2 vUv; out vec4 o;
+uniform sampler2D uScene, uBloom;
+uniform float uTime, uBloomOn, uEnv, uHDR, uEnc, uWorldW, uGround, uTransparent;
+uniform vec2 uShake;
+uniform vec4 uB[${NB}];
+uniform vec3 uBC[${NB}];
+float h1(float n){ return fract(sin(n) * 43758.5453); }
+float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(h2(i), h2(i + vec2(1,0)), f.x), mix(h2(i + vec2(0,1)), h2(i + vec2(1,1)), f.x), f.y); }
+float fbm(vec2 p){ return 0.55 * vn(p) + 0.3 * vn(p * 2.1) + 0.15 * vn(p * 4.3); }
+float bh(float x){ float c = floor(x / 24.); float hh = 14. + h1(c * 1.37 + 3.1) * 42.;
+  if (h1(c * 7.7 + 1.) > 0.85) hh += 30. + h1(c * 2.3) * 40.; return hh; }
+vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0., 1.); }
+void main(){
+  vec2 uv = vUv + uShake;
+  vec2 w = vec2(uv.x * uWorldW, (1. - uv.y) * 1000.);
+  vec3 scene = texture(uScene, uv).rgb / uEnc;
+  if (uHDR < 0.5) scene = min(scene, vec3(1.));
+  vec3 col = scene;
+  if (uBloomOn > 0.5) col += texture(uBloom, uv).rgb / uEnc * 0.22;
+  if (uEnv > 0.5 && uTransparent < 0.5) {
+    float hy = clamp(w.y / uGround, 0., 1.);
+    vec3 bg = mix(vec3(0.0025, 0.0035, 0.011), vec3(0.022, 0.026, 0.05), hy * hy * hy);
+    vec3 glow = vec3(0.), light = vec3(0.);
+    for (int i = 0; i < ${NB}; i++) {
+      float age = uTime - uB[i].z; if (age < 0. || uB[i].w <= 0.) continue;
+      float fl = exp(-age / 0.3) + 0.22 * exp(-age / 1.8);
+      float d = length(w - uB[i].xy); float R = uB[i].w;
+      glow += uBC[i] * fl * exp(-d * d / (R * R * 5.)) * 0.035;
+      light += uBC[i] * fl * (R / 180.);
+    }
+    float fog = fbm(w * 0.006 + vec2(uTime * 0.015, 0.));
+    vec3 smoke = vec3(0.);
+    for (int i = 0; i < ${NB}; i++) {
+      float age = uTime - uB[i].z; if (age < 0. || uB[i].w <= 0.) continue;
+      float sm = smoothstep(0., 0.8, age) * exp(-age / 9.);
+      vec2 sp = uB[i].xy + vec2(age * 5., -age * 2.5);
+      float ds = length(w - sp) / (uB[i].w * (0.75 + age * 0.06));
+      float dens = sm * exp(-ds * ds * 1.6) * (0.35 + fog);
+      float near = exp(-max(uTime - uB[i].z, 0.) / 0.4);
+      smoke += dens * (vec3(0.008, 0.009, 0.013) + light * 0.025 + uBC[i] * near * 0.15);
+    }
+    col += bg + glow + smoke;
+    // 城市剪影
+    float top = uGround - bh(w.x);
+    if (w.y > top) {
+      vec3 b = vec3(0.004, 0.0045, 0.008) + light * 0.006;
+      if (w.y < uGround) {
+        vec2 cell = floor(vec2(w.x / 6., w.y / 9.)); vec2 f = fract(vec2(w.x / 6., w.y / 9.));
+        if (f.x > 0.25 && f.x < 0.7 && f.y > 0.3 && f.y < 0.7 && h2(cell) > 0.74 && w.y > top + 6.)
+          b += vec3(0.22, 0.14, 0.05) * (0.5 + 0.5 * h2(cell + 3.)) * 0.35;
+      } else {
+        b = vec3(0.0015, 0.0017, 0.003) + glow * 0.4 * exp(-(w.y - uGround) / 50.);
+      }
+      col = b;
+    }
+  }
+  col = aces(col);
+  vec3 srgb = pow(col, vec3(1. / 2.2));
+  if (uTransparent > 0.5) {
+    // Convert additive HDR+Bloom glow into clean straight (unpremultiplied) RGBA
+    // so compositing over black matches original HDR look and over light/video backdrops has zero dark fringe.
+    float peak = max(srgb.r, max(srgb.g, srgb.b));
+    float a = smoothstep(0.008, 0.035, peak) * pow(clamp(peak, 0.0, 1.0), 0.85);
+    vec3 straight = a > 0.003 ? clamp(srgb / a, 0.0, 1.0) : vec3(0.0);
+    o = vec4(straight, clamp(a, 0.0, 1.0));
+  } else {
+    o = vec4(srgb, 1.);
+  }
+}`;
+
+const P = prog(PVS, PFS), PD = prog(FSV, DOWN), PU = prog(FSV, UP), PC = prog(FSV, COMP);
+
+// 粒子实例缓冲（环形）
+const MAX = 60000, STRIDE = 16;
+const data = new Float32Array(MAX * STRIDE);
+const vbo = gl.createBuffer();
+const vao = gl.createVertexArray();
+gl.bindVertexArray(vao);
+gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+gl.bufferData(gl.ARRAY_BUFFER, data.byteLength, gl.DYNAMIC_DRAW);
+for (let i = 0; i < 4; i++) {
+  gl.enableVertexAttribArray(i);
+  gl.vertexAttribPointer(i, 4, gl.FLOAT, false, STRIDE * 4, i * 16);
+  gl.vertexAttribDivisor(i, 1);
+}
+gl.bindVertexArray(null);
+const emptyVAO = gl.createVertexArray();
+let head = 0, used = 0, dirtyLo = MAX, dirtyHi = 0, wrapped = false;
+let live = [];   // [endTime, n]
+
+// ------------------------------------------------------------------ 尺寸与帧缓冲
+const ink = document.getElementById('ink');
+let W = 0, H = 0, worldW = 560, px = 1, ground = 880, skyTop = 120, skyBottom = 760;
+let fbo = null, levels = [];
+function tex(w, h) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  if (floatOK) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  return { t, f, w, h };
+}
+function free(x) { if (x) { gl.deleteTexture(x.t); gl.deleteFramebuffer(x.f); } }
+function setupViewport(targetW, targetH) {
+  W = Math.max(2, Math.round(targetW)); H = Math.max(2, Math.round(targetH));
+  sky.width = W; sky.height = H;
+  if (IS_HEADLESS) {
+    sky.style.width = W + 'px';
+    sky.style.height = H + 'px';
+  }
+  worldW = 1000 * W / H; px = H / 1000;
+  free(fbo); levels.forEach(free); levels = [];
+  fbo = tex(W, H);
+  let w = W, h = H;
+  for (let i = 0; i < 6; i++) { w = Math.max(1, w >> 1); h = Math.max(1, h >> 1); levels.push(tex(w, h)); }
+  if (IS_HEADLESS) {
+    skyTop = 100;
+    skyBottom = 800;
+    ground = 880;
+  } else {
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+    ink.width = Math.round(innerWidth * dpr); ink.height = Math.round(innerHeight * dpr);
+    layoutSky();
+  }
+}
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+  setupViewport(innerWidth * dpr, innerHeight * dpr);
+}
+function layoutSky() {
+  const ch = innerHeight;
+  const top = document.querySelector('.top').getBoundingClientRect().bottom;
+  const card = document.getElementById('card').getBoundingClientRect().top;
+  skyTop = top / ch * 1000 + 20;
+  skyBottom = Math.min(card / ch * 1000 - 10, 960);
+  ground = Math.min(Math.max(skyBottom + 6, 380), 985);
+}
+
+// ------------------------------------------------------------------ 发射
+let now = 0;
+let colSel = 'mix';
+const rnd = (a, b) => a + randFn() * (b - a);
+function push(ox, oy, vx, vy, t0, life, k, g, c, trail, seed, strobe, size, mode) {
+  const i = head * STRIDE;
+  data[i] = ox; data[i + 1] = oy; data[i + 2] = vx; data[i + 3] = vy;
+  data[i + 4] = t0; data[i + 5] = life; data[i + 6] = k; data[i + 7] = g;
+  data[i + 8] = c[0]; data[i + 9] = c[1]; data[i + 10] = c[2]; data[i + 11] = trail;
+  data[i + 12] = seed; data[i + 13] = strobe; data[i + 14] = size; data[i + 15] = mode;
+  dirtyLo = Math.min(dirtyLo, head); dirtyHi = Math.max(dirtyHi, head + 1);
+  head++; if (head >= MAX) { head = 0; wrapped = true; }
+  used = Math.min(MAX, used + 1);
+}
+function posAt(o, v, k, g, tau, life) {
+  if (T.phys) { const e = Math.exp(-k * tau), f = (1 - e) / k; return [o[0] + v[0] * f, o[1] + v[1] * f + g * 90 * (tau - f) / k]; }
+  return [o[0] + v[0] / k * tau / life, o[1] + v[1] / k * tau / life];
+}
+function sphere() { const z = rnd(-1, 1), a = rnd(0, Math.PI * 2), r = Math.sqrt(1 - z * z); return [r * Math.cos(a), r * Math.sin(a)]; }
+const bursts = new Float32Array(NB * 4), burstC = new Float32Array(NB * 3); let bi = 0;
+let shakeE = 0;
+
+const events = [];
+function at(t, fn) { events.push([t, fn]); }
+
+function resetSimulation() {
+  data.fill(0);
+  head = 0; used = 0; dirtyLo = 0; dirtyHi = MAX; wrapped = false;
+  live = []; events.length = 0; now = 0;
+  bursts.fill(0); burstC.fill(0); bi = 0; shakeE = 0;
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+  dirtyLo = MAX; dirtyHi = 0;
+}
+
+function palette(sel) {
+  if (sel && sel !== 'mix' && ELEM[sel]) return [ELEM[sel], ELEM[sel]];
+  const a = MIXABLE[Math.floor(randFn() * MIXABLE.length)];
+  let b = MIXABLE[Math.floor(randFn() * MIXABLE.length)];
+  if (randFn() < 0.5) b = a;
+  return [ELEM[a], ELEM[b]];
+}
+
+function launch(x, y, spec, forcedDur = null) {
+  const T0 = now, dur = forcedDur != null ? forcedDur : rnd(0.95, 1.3);
+  const sx = x + rnd(-25, 25), sy = IS_HEADLESS ? 965 : 1010;
+  push(sx, sy, x, y, T0, dur, 0, 0, [1.0, 0.62, 0.3], 1.6, randFn() * 100, 0, IS_HEADLESS ? 2.1 : 1.8, 1);
+  if (T.sub) for (let i = 0; i < 22; i++) {
+    const u = i / 22, e = 1 - (1 - u) * (1 - u);
+    push(sx + (x - sx) * e, sy + (y - sy) * e, rnd(-30, 30), rnd(10, 60), T0 + dur * u, rnd(0.35, 0.7), 3, 1, [1.0, 0.45, 0.12], 0.6, randFn() * 100, 0, 1.1, 0);
+  }
+  live.push([T0 + dur, 23]);
+  at(T0 + dur, () => burst(x, y, spec));
+}
+
+function burst(x, y, spec) {
+  const t0 = now, S = spec.scale || 1;
+  const [c1, c2] = spec.cols || palette(colSel);
+  let kind = spec.kind;
+  if (!T.sub && kind !== 'shape' && kind !== 'ring') kind = 'peony';
+  let n = 0, R = 170 * S;
+  const add = (o, v, life, k, g, c, trail, size, strobe = 0) => { push(o[0], o[1], v[0], v[1], t0, life, k, g, c, trail, randFn() * 1000, strobe, size, 0); n++; };
+  if (kind === 'shape') {
+    const k = 3.0, pts = spec.pts;
+    R = spec.R || 160;
+    const minLife = spec.minLife || 3.3, maxLife = spec.maxLife || 3.8;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], c = (spec.split ? (i < spec.split) : randFn() < 0.5) ? c1 : c2;
+      add([x, y], [p[0] * k * rnd(0.98, 1.02), p[1] * k * rnd(0.98, 1.02)], rnd(minLife, maxLife), k, 0.12, c, 0.5, 2.1);
+    }
+  } else if (kind === 'peony' || kind === 'chrys' || kind === 'double') {
+    const cnt = kind === 'double' ? 170 : 260;
+    const k = 2.4, tr = kind === 'chrys' ? 2.3 : 1.0;
+    for (let i = 0; i < cnt; i++) { const d = sphere(), s = R * k * rnd(0.94, 1.06); add([x, y], [d[0] * s, d[1] * s], rnd(2.3, 2.9), k, 1, kind === 'chrys' ? (i % 3 ? c1 : ELEM.Na) : (i % 2 ? c1 : c2), tr, 2.0); }
+    if (kind === 'double') for (let i = 0; i < 120; i++) { const d = sphere(), s = R * 0.5 * k * rnd(0.95, 1.05); add([x, y], [d[0] * s, d[1] * s], rnd(2.0, 2.4), k, 1, c2 === c1 ? ELEM.Mg : c2, 1.0, 1.8); }
+  } else if (kind === 'willow') {
+    const k = 3.4;
+    for (let i = 0; i < 190; i++) { const d = sphere(), s = R * 0.95 * k * rnd(0.92, 1.05); add([x, y], [d[0] * s, d[1] * s], rnd(4.4, 5.4), k, 1.7, i % 4 ? ELEM.Na : ELEM.Ca, 3.2, 1.6); }
+  } else if (kind === 'ring') {
+    const k = 2.4, tilt = rnd(0.35, 1.0), rot = rnd(0, Math.PI);
+    for (let i = 0; i < 150; i++) {
+      const a = i / 150 * Math.PI * 2, cx = Math.cos(a), cy = Math.sin(a) * tilt;
+      const vx = cx * Math.cos(rot) - cy * Math.sin(rot), vy = cx * Math.sin(rot) + cy * Math.cos(rot), s = R * k * rnd(0.98, 1.02);
+      add([x, y], [vx * s, vy * s], rnd(2.2, 2.6), k, 0.8, c1, 1.0, 2.1);
+    }
+  } else if (kind === 'strobe') {
+    const k = 2.6;
+    for (let i = 0; i < 140; i++) { const d = sphere(), s = R * 0.85 * k * rnd(0.9, 1.08); add([x, y], [d[0] * s, d[1] * s], rnd(3.0, 3.6), k, 1.1, ELEM.Mg, 0.5, 2.0, 1); }
+  } else if (kind === 'crossette') {
+    const k = 2.4, lifeP = 0.95;
+    for (let i = 0; i < 42; i++) {
+      const d = sphere(), s = R * 0.75 * k * rnd(0.95, 1.05), v = [d[0] * s, d[1] * s];
+      add([x, y], v, lifeP, k, 1, c1, 1.3, 2.0);
+      const e = posAt([x, y], v, k, 1, lifeP, lifeP), a0 = rnd(0, Math.PI * 2);
+      for (let m = 0; m < 4; m++) {
+        const a = a0 + m * Math.PI / 2, kc = 2.6, sc = 55 * S * kc;
+        push(e[0], e[1], Math.cos(a) * sc, Math.sin(a) * sc, t0 + lifeP, rnd(1.1, 1.4), kc, 1, c2 === c1 ? ELEM.Na : c2, 1.0, randFn() * 1000, 0, 1.6, 0); n++;
+      }
+    }
+  }
+  // 闪光核心
+  push(x, y, 0, 0, t0, 0.35, 0, 0, c1, 0, 0, 0, R * 0.28, 2); n++;
+  live.push([t0 + 5.6, n]);
+  // 环境：天空/烟雾照明槽
+  bursts.set([x, y, t0, R], bi * 4); burstC.set(c1, bi * 3); bi = (bi + 1) % NB;
+  if (T.env && !reduceMotion) shakeE = Math.min(1, shakeE + R / 260);
+  // 声音：环境开 → 按距离晚到 + 回声；关 → 立刻、发闷
+  if (!IS_HEADLESS) {
+    const dist = T.env ? 0.18 + (1 - y / 1000) * 0.45 + rnd(0, 0.1) : 0;
+    boom(dist, R / 170, Math.max(-0.8, Math.min(0.8, (x / worldW) * 2 - 1)));
+  }
+}
+
+// ------------------------------------------------------------------ 造型
+function resample(curve, sp) {
+  if (!curve.length) return [];
+  const out = [curve[0]]; let carry = 0;
+  for (let i = 1; i < curve.length; i++) {
+    const a = curve[i - 1], b = curve[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (L < 1e-6) continue;
+    let d = sp - carry;
+    while (d <= L) { out.push([a[0] + (b[0] - a[0]) * d / L, a[1] + (b[1] - a[1]) * d / L]); d += sp; }
+    carry = L - (d - sp);
+  }
+  return out;
+}
+function param(fn, n = 600) { const c = []; for (let i = 0; i <= n; i++) c.push(fn(i / n * Math.PI * 2)); return c; }
+function circle(cx, cy, r, a0 = 0, a1 = Math.PI * 2) { const c = []; for (let i = 0; i <= 200; i++) { const a = a0 + (a1 - a0) * i / 200; c.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); } return c; }
+const SHAPES = {
+  heart: () => [param(t => [Math.pow(Math.sin(t), 3), -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) / 16])],
+  star: () => { const c = []; for (let i = 0; i <= 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 0.42 : 1; c.push([r * Math.cos(a), r * Math.sin(a)]); } return [c]; },
+  smile: () => [circle(0, 0, 1), circle(-0.36, -0.28, 0.1), circle(0.36, -0.28, 0.1), circle(0, 0.05, 0.55, 0.2, Math.PI - 0.2)],
+  ring: () => [circle(0, 0, 1), circle(0, 0, 0.7)],
+  drop: () => [param(t => [0.95 * Math.sin(t) * Math.sin(t / 2), -Math.cos(t)])],
+  fish: () => [param(t => [Math.cos(t) - Math.sin(t) ** 2 / Math.SQRT2 + 0.15, Math.cos(t) * Math.sin(t) * 0.95]), circle(0.7, -0.12, 0.04)],
+  wave: () => [0, 1, 2].map(r => { const c = []; for (let i = 0; i <= 300; i++) { const x = -1 + 2 * i / 300; c.push([x, 0.16 * Math.sin(x * Math.PI * 2) + (r - 1) * 0.36]); } return c; }),
+};
+function shapeSpec(strokesList, size) {
+  let pts = [];
+  strokesList.forEach(s => { pts = pts.concat(resample(s.map(p => [p[0] * size, p[1] * size]), 9)); });
+  return { kind: 'shape', pts, R: size };
+}
+function pickY(R) { return rnd(Math.max(skyTop + R * 0.75, skyTop + 40), Math.max(skyTop + R * 0.8 + 40, skyBottom - R * 0.9 - 30)); }
+
+function textSpecSync(str) {
+  const cw = 1600, ch = 300, c = document.createElement('canvas'); c.width = cw; c.height = ch;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.font = '900 190px "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", "WenQuanYi Zen Hei", "Microsoft YaHei", sans-serif';
+  x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#fff'; x.fillText(str, cw / 2, ch / 2);
+  const d = x.getImageData(0, 0, cw, ch).data;
+  let x0 = cw, x1 = 0, y0 = ch, y1 = 0, area = 0;
+  for (let j = 0; j < ch; j += 2) for (let i = 0; i < cw; i += 2) if (d[(j * cw + i) * 4 + 3] > 128) { area++; if (i < x0) x0 = i; if (i > x1) x1 = i; if (j < y0) y0 = j; if (j > y1) y1 = j; }
+  if (!area) return null;
+  const step = Math.max(3, Math.sqrt(area * 4 / 560));
+  const w = x1 - x0, h = y1 - y0, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const s = Math.min(worldW * 0.86 / w, 230 / h);
+  const pts = [];
+  for (let j = y0; j <= y1; j += step) for (let i = x0; i <= x1; i += step) {
+    const jx = i + rnd(-1, 1), jy = j + rnd(-1, 1), ix = Math.round(jx), iy = Math.round(jy);
+    if (ix >= 0 && iy >= 0 && ix < cw && iy < ch && d[(iy * cw + ix) * 4 + 3] > 128) pts.push([(jx - cx) * s, (jy - cy) * s]);
+  }
+  return { kind: 'shape', pts, R: Math.max(w * s, h * s) / 2 };
+}
+async function textSpec(str) {
+  return textSpecSync(str);
+}
+
+// ------------------------------------------------------------------ 声音（只保留圆润的“嘭”）
+let ac = null, master, verbIn, noiseBuf, soundOn = true;
+function initAudio() {
+  if (IS_HEADLESS) return;
+  if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
+  try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+  const comp = ac.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4;
+  master = ac.createGain(); master.gain.value = soundOn ? 0.9 : 0; master.connect(comp); comp.connect(ac.destination);
+  const verb = ac.createConvolver(), L = Math.floor(ac.sampleRate * 2.6), ir = ac.createBuffer(2, L, ac.sampleRate);
+  for (let c = 0; c < 2; c++) { const b = ir.getChannelData(c); for (let i = 0; i < L; i++) b[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / L, 3.2) * (i < ac.sampleRate * 0.05 ? i / (ac.sampleRate * 0.05) : 1); }
+  verb.buffer = ir; verbIn = ac.createGain(); verbIn.gain.value = 0.28; verbIn.connect(verb); verb.connect(master);
+  noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+  const nb = noiseBuf.getChannelData(0); for (let i = 0; i < nb.length; i++) nb[i] = Math.random() * 2 - 1;
+}
+function boom(delay, size, pan) {
+  if (!ac || !soundOn || ac.state !== 'running') return;
+  const t = ac.currentTime + delay, s = Math.max(0.5, Math.min(1.6, size));
+  const out = ac.createStereoPanner(); out.pan.value = pan;
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = T.env ? 2600 : 700;
+  lp.connect(out); out.connect(master); if (T.env) out.connect(verbIn);
+  const f0 = (92 + Math.random() * 22) / Math.pow(s, 0.35);
+  const o1 = ac.createOscillator(), g1 = ac.createGain();
+  o1.frequency.setValueAtTime(f0 * 1.7, t); o1.frequency.exponentialRampToValueAtTime(f0, t + 0.04); o1.frequency.exponentialRampToValueAtTime(f0 * 0.5, t + 0.6);
+  g1.gain.setValueAtTime(0.0001, t); g1.gain.exponentialRampToValueAtTime(0.85 * s, t + 0.006); g1.gain.exponentialRampToValueAtTime(0.0001, t + 1.3);
+  o1.connect(g1); g1.connect(lp);
+  const o2 = ac.createOscillator(), g2 = ac.createGain(); o2.type = 'triangle';
+  o2.frequency.setValueAtTime(f0 * 2.6, t); o2.frequency.exponentialRampToValueAtTime(f0 * 1.4, t + 0.25);
+  g2.gain.setValueAtTime(0.0001, t); g2.gain.exponentialRampToValueAtTime(0.22 * s, t + 0.004); g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.35);
+  o2.connect(g2); g2.connect(lp);
+  const ns = ac.createBufferSource(); ns.buffer = noiseBuf; const nf = ac.createBiquadFilter(), ng = ac.createGain();
+  nf.type = 'lowpass'; nf.frequency.setValueAtTime(1500, t); nf.frequency.exponentialRampToValueAtTime(180, t + 0.6);
+  ng.gain.setValueAtTime(0.0001, t); ng.gain.exponentialRampToValueAtTime(0.5 * s, t + 0.005); ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
+  ns.connect(nf); nf.connect(ng); ng.connect(lp);
+  o1.start(t); o2.start(t); ns.start(t); o1.stop(t + 1.4); o2.stop(t + 0.4); ns.stop(t + 1.0);
+}
+
+// ------------------------------------------------------------------ 渲染
+function upload() {
+  if (dirtyHi <= dirtyLo) return;
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferSubData(gl.ARRAY_BUFFER, dirtyLo * STRIDE * 4, data, dirtyLo * STRIDE, (dirtyHi - dirtyLo) * STRIDE);
+  dirtyLo = MAX; dirtyHi = 0;
+}
+function fs(pr, target, srcTex, texel) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.f : null);
+  gl.viewport(0, 0, target ? target.w : W, target ? target.h : H);
+  gl.useProgram(pr.p);
+  if (srcTex) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, srcTex); gl.uniform1i(pr.u.uT, 0); }
+  if (texel) gl.uniform2f(pr.u.uTex, texel[0], texel[1]);
+  gl.bindVertexArray(emptyVAO); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+function render() {
+  // 1. 粒子（加色混合进 HDR 缓冲）
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo.f); gl.viewport(0, 0, W, H);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.useProgram(P.p);
+  gl.uniform1f(P.u.uTime, now); gl.uniform1f(P.u.uPhys, T.phys); gl.uniform1f(P.u.uTrail, T.trail);
+  gl.uniform1f(P.u.uHDR, T.hdr); gl.uniform1f(P.u.uColor, T.color); gl.uniform1f(P.u.uPx, px);
+  gl.uniform1f(P.u.uWorldW, worldW); gl.uniform1f(P.u.uEnc, ENC);
+  gl.bindVertexArray(vao); gl.drawArraysInstanced(gl.POINTS, 0, SAMPLES, used);
+  // 2. 泛光金字塔
+  if (T.bloom) {
+    gl.disable(gl.BLEND);
+    let src = fbo;
+    for (const L of levels) { fs(PD, L, src.t, [0.5 / src.w, 0.5 / src.h].map(v => v * 2)); src = L; }
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    for (let i = levels.length - 1; i > 0; i--) { const s = levels[i]; fs(PU, levels[i - 1], s.t, [1 / s.w, 1 / s.h]); }
+  }
+  gl.disable(gl.BLEND);
+  // 3. 合成：环境 + 色调映射（headless 模式下输出直通透明 RGBA）
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
+  if (IS_HEADLESS) { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
+  gl.useProgram(PC.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, fbo.t); gl.uniform1i(PC.u.uScene, 0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, levels[0].t); gl.uniform1i(PC.u.uBloom, 1);
+  gl.uniform1f(PC.u.uTime, now); gl.uniform1f(PC.u.uBloomOn, T.bloom); gl.uniform1f(PC.u.uEnv, IS_HEADLESS ? 0 : T.env); gl.uniform1f(PC.u.uHDR, T.hdr);
+  gl.uniform1f(PC.u.uEnc, ENC); gl.uniform1f(PC.u.uWorldW, worldW); gl.uniform1f(PC.u.uGround, ground);
+  gl.uniform1f(PC.u.uTransparent, IS_HEADLESS ? 1.0 : 0.0);
+  const sa = (!IS_HEADLESS && T.env) ? shakeE * 0.0035 : 0;
+  gl.uniform2f(PC.u.uShake, (randFn() - 0.5) * sa, (randFn() - 0.5) * sa);
+  gl.uniform4fv(PC.u.uB, bursts); gl.uniform3fv(PC.u.uBC, burstC);
+  gl.bindVertexArray(emptyVAO); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+// ------------------------------------------------------------------ Headless PAG 渲染接口
+if (IS_HEADLESS) {
+  let headlessFps = 30;
+  let headlessFrames = 150;
+
+  function scheduleHeadlessShow(cfg) {
+    const kind = cfg.kind || 'text';
+    const colorKey = cfg.color || 'mix';
+    const companion = cfg.companion_shells !== false;
+    const cols = colorKey === 'mix' ? [ELEM.Na, ELEM.Sr] : palette(colorKey);
+    const scaleMul = Math.max(0.62, Math.min(1.05, worldW / 620));
+
+    let mainSpec = null;
+    if (kind === 'text') {
+      mainSpec = textSpecSync((cfg.text || '新年快乐').trim() || '新年快乐');
+      if (mainSpec) mainSpec.cols = cols;
+    } else if (kind === 'shape') {
+      const shapeName = cfg.shape && SHAPES[cfg.shape] ? cfg.shape : 'heart';
+      const sz = Math.min(worldW * 0.36, 175);
+      mainSpec = shapeSpec(SHAPES[shapeName](), sz);
+      mainSpec.cols = cols;
+    } else if (kind === 'draw' && Array.isArray(cfg.strokes) && cfg.strokes.length) {
+      const sz = Math.min(worldW * 0.38, 185);
+      mainSpec = shapeSpec(cfg.strokes, sz);
+      mainSpec.cols = cols;
+    }
+
+    if (mainSpec) {
+      if (!companion) { mainSpec.minLife = 3.9; mainSpec.maxLife = 4.4; }
+      launch(worldW * 0.50, 360, mainSpec, 0.85);
+    }
+    if (companion) {
+      at(0.18, () => launch(worldW * 0.24, 270, { kind: 'chrys', scale: scaleMul * 0.88, cols: [ELEM.Na, ELEM.Sr] }, 0.78));
+      at(0.38, () => launch(worldW * 0.76, 250, { kind: 'double', scale: scaleMul * 0.90, cols: [ELEM.Cu, ELEM.SrCu] }, 0.80));
+      at(1.45, () => launch(worldW * 0.30, 440, { kind: 'willow', scale: scaleMul * 0.82, cols: [ELEM.Na, ELEM.Ca] }, 0.72));
+      at(1.70, () => launch(worldW * 0.72, 420, { kind: 'strobe', scale: scaleMul * 0.80, cols: [ELEM.Mg, ELEM.Na] }, 0.72));
+    }
+  }
+
+  window.__PAG_WEBGL__ = {
+    async init(cfg) {
+      const w = Number(cfg.width || 720);
+      const h = Number(cfg.height || 1280);
+      headlessFps = Number(cfg.fps || 30);
+      headlessFrames = Number(cfg.frames || 150);
+      setSeed(Number(cfg.seed || 42));
+
+      const tech = cfg.techniques || {};
+      T.phys  = tech.phys  !== undefined ? (tech.phys  ? 1 : 0) : 1;
+      T.trail = tech.trail !== undefined ? (tech.trail ? 1 : 0) : 1;
+      T.hdr   = tech.hdr   !== undefined ? (tech.hdr   ? 1 : 0) : 1;
+      T.bloom = tech.bloom !== undefined ? (tech.bloom ? 1 : 0) : 1;
+      T.color = tech.color !== undefined ? (tech.color ? 1 : 0) : 1;
+      T.sub   = tech.sub   !== undefined ? (tech.sub   ? 1 : 0) : 1;
+      T.env   = 0;
+
+      colSel = cfg.color || 'mix';
+      setupViewport(w, h);
+      resetSimulation();
+      scheduleHeadlessShow(cfg);
+      return {
+        width: W,
+        height: H,
+        fps: headlessFps,
+        frames: headlessFrames,
+        floatOK,
+        renderer: 'makegame',
+        techniques: { ...T },
+      };
+    },
+    renderFrameDataUrl(frameIdx) {
+      now = frameIdx / headlessFps;
+      events.sort((a, b) => a[0] - b[0]);
+      while (events.length && events[0][0] <= now + 1e-6) {
+        const [, fn] = events.shift();
+        fn();
+        events.sort((a, b) => a[0] - b[0]);
+      }
+      upload();
+      render();
+      gl.finish();
+      return sky.toDataURL('image/png');
+    },
+  };
+  return;
+}
+
+// ------------------------------------------------------------------ 自动连发
+const KINDS = ['peony', 'chrys', 'willow', 'crossette', 'strobe', 'ring', 'double', 'peony', 'willow'];
+let nextAuto = 1.6;
+function sizeMul() { return Math.max(0.62, Math.min(1.15, worldW / 620)); }
+function randomShell(x, y) {
+  const kind = KINDS[Math.floor(randFn() * KINDS.length)], S = sizeMul() * rnd(0.85, 1.1);
+  if (y == null) y = pickY(170 * S);
+  if (x == null) x = rnd(0.18, 0.82) * worldW;
+  launch(x, y, { kind, scale: S });
+}
+
+// ------------------------------------------------------------------ 主循环
+const t00 = performance.now() / 1000;
+let lastCount = 0;
+function frame() {
+  now = performance.now() / 1000 - t00;
+  for (let i = events.length - 1; i >= 0; i--) if (events[i][0] <= now) { const f = events[i][1]; events.splice(i, 1); f(); }
+  if (autoOn && now > nextAuto) { randomShell(); nextAuto = now + (reduceMotion ? rnd(2.2, 3.2) : rnd(0.7, 1.5)); }
+  shakeE *= 0.86;
+  upload(); render();
+  if (now - lastCount > 0.25) {
+    lastCount = now; live = live.filter(l => l[0] > now);
+    countEl.textContent = '粒子 ' + live.reduce((s, l) => s + l[1], 0).toLocaleString('zh-CN');
+  }
+  drawInk();
+  requestAnimationFrame(frame);
+}
+
+// ------------------------------------------------------------------ 界面
+const countEl = document.getElementById('count');
+const toastEl = document.getElementById('exportToast');
+let toastTimer = 0;
+function showToast(msg, warn = false) {
+  toastEl.textContent = msg;
+  toastEl.classList.toggle('warn', warn);
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3200);
+}
+
+let autoOn = true, mode = 'text', selectedShape = 'heart';
+let drawnStrokes = []; // normalized in [-1, 1] for JSON export
+const stepsEl = document.getElementById('steps'), explain = document.getElementById('explain'), modeTag = document.getElementById('modeTag');
+STEPS.forEach(([key, name, desc], i) => {
+  const b = document.createElement('button'); b.className = 'step'; b.type = 'button'; b.id = 'step-' + key;
+  b.innerHTML = `<b>${i + 1}</b>${name}`; b.setAttribute('aria-pressed', 'true'); b.title = desc;
+  b.onclick = () => { T[key] = T[key] ? 0 : 1; syncSteps(); explain.innerHTML = `<strong>${i + 1} ${name}${T[key] ? ' 已打开' : ' 已关闭'}</strong>：${desc}`; };
+  stepsEl.appendChild(b);
+});
+function syncSteps() {
+  STEPS.forEach(([k]) => document.getElementById('step-' + k).setAttribute('aria-pressed', T[k] ? 'true' : 'false'));
+  const on = STEPS.filter(([k]) => T[k]).length;
+  modeTag.className = 'mode ' + (on === 7 ? 'real' : on === 0 ? 'plain' : 'mixed');
+  modeTag.textContent = on === 7 ? '真实做法' : on === 0 ? '普通做法' : `开了 ${on}/7`;
+}
+document.getElementById('allOn').onclick = () => { STEPS.forEach(([k]) => T[k] = 1); syncSteps(); explain.textContent = '7 个技巧全开：游戏里的真实做法。'; };
+document.getElementById('allOff').onclick = () => { STEPS.forEach(([k]) => T[k] = 0); syncSteps(); explain.textContent = '7 个技巧全关：匀速扩散、纯色方块点、突然消失。这就是“普通做法”。'; };
+
+document.querySelectorAll('#colors .chip').forEach(b => b.onclick = () => {
+  colSel = b.dataset.col;
+  document.querySelectorAll('#colors .chip').forEach(x => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+});
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => { x.setAttribute('aria-selected', x === t ? 'true' : 'false'); document.getElementById(x.dataset.pane).hidden = x !== t; });
+  mode = t.id.replace('tab-', ''); layoutSky();
+});
+const fold = document.getElementById('fold'), card = document.getElementById('card');
+fold.onclick = () => { const c = card.classList.toggle('collapsed'); fold.textContent = c ? '展开' : '收起'; fold.setAttribute('aria-expanded', String(!c)); requestAnimationFrame(layoutSky); };
+const soundBtn = document.getElementById('sound');
+soundBtn.onclick = () => { soundOn = !soundOn; initAudio(); if (master) master.gain.value = soundOn ? 0.9 : 0; soundBtn.textContent = soundOn ? '声音 开' : '声音 关'; soundBtn.setAttribute('aria-pressed', String(soundOn)); };
+document.getElementById('auto').onchange = e => { autoOn = e.target.checked; nextAuto = now + 0.8; };
+addEventListener('pointerdown', initAudio, { capture: true });
+addEventListener('keydown', initAudio, { capture: true });
+
+document.getElementById('textForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const s = document.getElementById('txt').value.trim(); if (!s) return;
+  const spec = await textSpec(s); if (!spec) return;
+  spec.cols = palette(colSel);
+  launch(worldW / 2, pickY(spec.R * 0.6), spec);
+  nextAuto = Math.max(nextAuto, now + 3.2);
+});
+document.querySelectorAll('#shapes .chip').forEach(b => b.onclick = () => {
+  selectedShape = b.dataset.shape;
+  document.querySelectorAll('#shapes .chip').forEach(x => x.setAttribute('aria-pressed', x === b ? 'true' : 'false'));
+  const size = Math.min(worldW * 0.36, 170), spec = shapeSpec(SHAPES[selectedShape](), size);
+  spec.cols = palette(colSel);
+  launch(rnd(0.4, 0.6) * worldW, pickY(size), spec);
+  nextAuto = Math.max(nextAuto, now + 3.0);
+});
+
+// 点夜空 / 手绘
+const ictx = ink.getContext('2d');
+let strokes = [], drawing = null, drawTimer = 0, inkFade = 0, inkStrokes = [];
+function toWorld(e) { return [e.clientX / innerWidth * worldW, e.clientY / innerHeight * 1000]; }
+function normalizeStrokes(rawList) {
+  const all = rawList.flat();
+  if (all.length < 2) return [];
+  let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  all.forEach(([x, y]) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); });
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const halfSpan = Math.max(20, (x1 - x0) / 2, (y1 - y0) / 2);
+  return rawList.map(st => st.map(([x, y]) => [
+    Number(((x - cx) / halfSpan).toFixed(4)),
+    Number(((y - cy) / halfSpan).toFixed(4)),
+  ]));
+}
+
+sky.addEventListener('pointerdown', e => {
+  const p = toWorld(e);
+  if (mode === 'draw') {
+    sky.setPointerCapture(e.pointerId); drawing = [p]; strokes.push(drawing); clearTimeout(drawTimer); inkFade = 0; return;
+  }
+  const y = Math.min(Math.max(p[1], skyTop + 40), skyBottom - 40);
+  randomShell(p[0], y); nextAuto = Math.max(nextAuto, now + 1.2);
+});
+sky.addEventListener('pointermove', e => { if (drawing) drawing.push(toWorld(e)); });
+const endStroke = () => {
+  if (!drawing) return; drawing = null;
+  clearTimeout(drawTimer);
+  drawTimer = setTimeout(() => {
+    const all = strokes.flat(); if (all.length < 4) { strokes = []; return; }
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    all.forEach(([x, y]) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); });
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    drawnStrokes = normalizeStrokes(strokes);
+    let pts = []; strokes.forEach(s => { pts = pts.concat(resample(s.map(p => [p[0] - cx, p[1] - cy]), 8)); });
+    if (pts.length > 900) pts = pts.filter((_, i) => i % Math.ceil(pts.length / 900) === 0);
+    launch(cx, cy, { kind: 'shape', pts, R: Math.max(x1 - x0, y1 - y0) / 2, cols: palette(colSel) });
+    inkStrokes = strokes; strokes = []; inkFade = 1;
+    nextAuto = Math.max(nextAuto, now + 3.0);
+  }, 700);
+};
+sky.addEventListener('pointerup', endStroke); sky.addEventListener('pointercancel', endStroke);
+
+document.getElementById('btnClearDraw').onclick = () => {
+  clearTimeout(drawTimer);
+  drawing = null; strokes = []; drawnStrokes = []; inkStrokes = []; inkFade = 0;
+  showToast('已清空手绘。');
+};
+
+document.getElementById('btnExport').onclick = () => {
+  if (mode === 'draw' && strokes.length && strokes.flat().length >= 4) {
+    drawnStrokes = normalizeStrokes(strokes);
+  }
+  if (mode === 'draw' && !drawnStrokes.length) {
+    showToast('手绘为空，请先在夜空画几笔再导出 JSON。', true);
+    return;
+  }
+  const cfg = {
+    version: 2,
+    engine: 'webgl2',
+    renderer: 'makegame',
+    width: 720,
+    height: 1280,
+    fps: 30,
+    frames: 150,
+    seed: 42,
+    kind: mode,
+    color: colSel,
+    companion_shells: true,
+    techniques: {
+      phys: T.phys ? 1 : 0,
+      trail: T.trail ? 1 : 0,
+      hdr: T.hdr ? 1 : 0,
+      bloom: T.bloom ? 1 : 0,
+      color: T.color ? 1 : 0,
+      sub: T.sub ? 1 : 0,
+      env: 0,
+    },
+  };
+  if (mode === 'text') {
+    cfg.text = document.getElementById('txt').value.trim() || '新年快乐';
+  } else if (mode === 'shape') {
+    cfg.shape = selectedShape;
+  } else if (mode === 'draw') {
+    cfg.strokes = drawnStrokes;
+  }
+  const blob = new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'firework_makegame.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast(`已导出 firework_makegame.json（${mode} · 透明底 env=0 · 720×1280 @ 30fps）`);
+};
+
+function drawInk() {
+  const s = ink.width / innerWidth;
+  ictx.clearRect(0, 0, ink.width, ink.height);
+  const draw = (list, a) => {
+    ictx.strokeStyle = `rgba(255,200,95,${a})`; ictx.lineWidth = 3 * s; ictx.lineCap = ictx.lineJoin = 'round';
+    ictx.shadowColor = 'rgba(255,190,80,0.8)'; ictx.shadowBlur = 10 * s;
+    list.forEach(st => { ictx.beginPath(); st.forEach(([x, y], i) => { const X = x / worldW * innerWidth * s, Y = y / 1000 * innerHeight * s; i ? ictx.lineTo(X, Y) : ictx.moveTo(X, Y); }); ictx.stroke(); });
+  };
+  if (strokes.length) draw(strokes, 0.9);
+  if (inkFade > 0) { draw(inkStrokes, inkFade * 0.9); inkFade -= 0.03; }
+}
+
+addEventListener('resize', resize);
+resize();
+// 打开就是一场：先放一行字，再自动连发
+at(0.5, () => { textSpec(document.getElementById('txt').value).then(spec => { if (spec) { spec.cols = [ELEM.Na, ELEM.Sr]; launch(worldW / 2, pickY(spec.R * 0.6), spec); } }); });
+at(0.15, () => randomShell(worldW * 0.28, null));
+at(0.35, () => randomShell(worldW * 0.72, null));
+nextAuto = 3.4;
+requestAnimationFrame(frame);
+})();
+</script>
+
+</body>
+</html>
